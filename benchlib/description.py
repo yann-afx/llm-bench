@@ -89,6 +89,16 @@ def describe(command: str, history: estimation.History | None = None) -> list[Se
         words = shlex.split(command)
     except ValueError:
         words = command.split()
+    if "--profile" in words or any(w.startswith("--profile=") for w in words):
+        # The profile's options first, then those typed (they win): what the tool will run.
+        try:
+            from benchlib import profiles
+            tool = profiles.UNDERSTANDING if any(w.endswith("evaluate.py") for w in words) \
+                else profiles.BENCH
+            own, rest, _name = profiles.expand_argv(words, tool)
+            words = rest + own   # the first value of an option is read: the typed one
+        except Exception:   # unknown profile, bad file: described as typed
+            pass
     opt = lambda name, default=None: estimation._option(words, name, default)  # noqa: E731
     sections: list[Section] = []
     extensions.load()
@@ -97,7 +107,8 @@ def describe(command: str, history: estimation.History | None = None) -> list[Se
         sections += local
     elif any(m.endswith("bench.py") for m in words) and "run" in words:
         ids = (opt("--task").split(",") if opt("--task")
-               else [i for i, c in _tasks().items() if not opt("--family") or c["family"] == opt("--family")])
+               else [i for i, c in _tasks().items()
+                     if not opt("--family") or c["family"] in opt("--family").split(",")])
         sections.append((_("Bench run (model alone, no plan)"), [
             _("Model: {model}").format(model=opt("--model", "?")),
             _("Tasks: {count}").format(count=len(ids))

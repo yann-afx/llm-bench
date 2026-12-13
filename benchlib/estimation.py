@@ -15,6 +15,7 @@ The estimate updates itself: each finished run adds a log.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import statistics
@@ -23,7 +24,8 @@ from pathlib import Path
 
 from benchlib.i18n import _
 
-FOLDER = Path(__file__).resolve().parent.parent / ".dashboard"
+FOLDER = Path(os.environ["BENCH_DASHBOARD"]) if os.environ.get("BENCH_DASHBOARD") \
+    else Path(__file__).resolve().parent.parent / ".dashboard"
 FIN = re.compile(r"^# exit code (-?\d+), (\w+)(?:, duration ([\d.]+) s)?")
 LATEST = 6          # comparable runs taken into account, the most recent ones
 

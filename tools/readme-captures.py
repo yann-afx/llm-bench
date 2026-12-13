@@ -9,7 +9,13 @@ the tool during a run, after at least one minute of run.
 
     tools/readme-captures.py captures/readme/output.svg --tab model --duration 45
     options: --layout columns|table, --tab description|model|log|llama,
-             --size 200x56, --png (also converts to PNG with headless Firefox)
+             --size 200x56, --png (also converts to PNG with headless Firefox),
+             --type "tools/status.py" (commands typed in the terminal), --no-terminal,
+             --demo-queue FILE (commands shown waiting instead of the real queue)
+
+The terminal shows a demo session, never yours: a bare shell (empty home, neutral prompt,
+no history) whose tools read the mirror (BENCH_DASHBOARD), in which the --type commands
+are typed one after the other.
 
 Nothing is started or stopped: the main dashboard alone drives the queue.
 """
@@ -33,14 +39,61 @@ SOURCE = ROOT / ".dashboard"
 sys.path.insert(0, str(ROOT))
 from benchlib.i18n import _  # noqa: E402
 
+DEMO_QUEUE: list[str] | None = None   # --demo-queue: commands shown waiting, instead of the queue
 PRIVATE = re.compile(r"#" + (f"|{os.environ['BENCH_CAPTURES_PRIVATE']}"
                            if os.environ.get("BENCH_CAPTURES_PRIVATE") else "") + r"|terrains/")
 SUFFIXES = (".log", ".steps.jsonl", ".infos.json", ".times", ".stream.jsonl", ".calls.jsonl")
 HISTORY = 6          # finished jobs kept in the list, the most recent
 
 
-def anonymize(text: str) -> str:
-    return text.replace(str(ROOT), "~/llm-bench").replace(str(Path.home()), "~")
+def _reverse_table() -> list[tuple[re.Pattern, str]]:
+    """French messages of locales/fr.json as patterns, with their English text: a job run
+    by a French-speaking dashboard writes its log in French."""
+    try:
+        table = json.loads((ROOT / "locales" / "fr.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    out = []
+    for en, fr in sorted(table.items(), key=lambda kv: -len(kv[1])):
+        if len(fr) < 4 or en == fr:
+            continue
+        names = re.findall(r"\{(\w+)[^}]*\}", fr)
+        pattern = re.escape(fr)
+        for n in names:
+            pattern = pattern.replace(re.escape("{" + n + "}"), f"(?P<{n}>.+?)", 1)
+        if len(set(names)) != len(names):
+            continue
+        if set(names) != set(re.findall(r"\{(\w+)[^}]*\}", en)):
+            continue
+
+        def english(m: re.Match, en: str = en) -> str:
+            try:
+                return en.format(**m.groupdict())
+            except (KeyError, ValueError, IndexError):
+                return m.group(0)
+        out.append((re.compile(r"(?<![\w])" + pattern + (r"(?![\w])" if not names else "")), english))
+    return out
+
+
+REVERSE: list | None = None
+
+
+def anonymize(text: str, translate: bool = False) -> str:
+    text = text.replace(str(ROOT), "~/llm-bench").replace(str(Path.home()), "~")
+    from benchlib.i18n import language
+    if translate and language() == "en":
+        global REVERSE
+        if REVERSE is None:
+            REVERSE = _reverse_table()
+        lines = text.split("\n")
+        for i, line in enumerate(lines):
+            if not re.search(r"[éèàù]|tentative", line):
+                continue
+            for rx, en in REVERSE:
+                line = rx.sub(en, line)
+            lines[i] = line
+        text = "\n".join(lines)
+    return text
 
 
 def log_command(f: Path) -> str:
@@ -58,11 +111,16 @@ def mirror(dest: Path) -> None:
         queue = json.loads((SOURCE / "queue.json").read_text())
     except (OSError, ValueError):
         queue = None
+    if DEMO_QUEUE is not None:
+        queue = [{"id": f"20000101-000000-c{i + 1}", "command": c, "origin": "claude", "after": None,
+                  "created": 0, "batch": None, "gpu": True} for i, c in enumerate(DEMO_QUEUE)]
     if queue is not None:
         queue = [e for e in queue if not PRIVATE.search(e["command"])]
         tmp = dest / "queue.json.tmp"
         tmp.write_text(anonymize(json.dumps(queue, ensure_ascii=False)))
         tmp.replace(dest / "queue.json")
+    if (SOURCE / "dashboard.pid").exists():   # so that tools in the demo terminal see it open
+        shutil.copy(SOURCE / "dashboard.pid", dest / "dashboard.pid")
     logs = sorted((SOURCE / "jobs").glob("*.log"), key=lambda f: f.stem)
     public = [f for f in logs[-200:] if not PRIVATE.search(log_command(f))]
     retained = {f.stem for f in public[-HISTORY:]}
@@ -82,7 +140,8 @@ def mirror(dest: Path) -> None:
             except OSError:
                 pass
             tmp = target.with_name(target.name + ".tmp")
-            tmp.write_text(anonymize(src.read_text(encoding="utf-8", errors="replace")))
+            tmp.write_text(anonymize(src.read_text(encoding="utf-8", errors="replace"),
+                                     translate=suffix in (".log", ".steps.jsonl")))
             os.utime(tmp, (st.st_atime, st.st_mtime))
             tmp.replace(target)
 
@@ -95,6 +154,9 @@ def progress(t, dest: Path) -> None:
         t.tracking = ProgressState(int(t.info["total"]), t.info.get("unit") or "steps",
                              t.info.get("model") or "")
         t.tracking.start_measure()
+        if t.start:   # measured from the job's real start, not from the capture's
+            t.tracking.start = t.tracking.measure_start = \
+                time.monotonic() - (time.time() - t.start)
     if t.tracking is None:
         return
     try:
@@ -131,7 +193,18 @@ def main() -> int:
                    help=_("seconds of following before the capture"))
     p.add_argument("--size", default="200x56")
     p.add_argument("--png", action="store_true")
+    p.add_argument("--type", action="append", default=None, metavar="COMMAND",
+                   help=_("command typed in the demo terminal (repeatable)"))
+    p.add_argument("--no-terminal", action="store_true")
+    p.add_argument("--demo-queue", type=Path, metavar="FILE",
+                   help=_("text file, one command per line: shown as the waiting jobs instead "
+                          "of the real queue (which is left untouched)"))
     a = p.parse_args()
+    global DEMO_QUEUE
+    if a.demo_queue:
+        DEMO_QUEUE = [l.strip() for l in a.demo_queue.read_text().splitlines()
+                      if l.strip() and not l.startswith("#")]
+    typed = a.type if a.type is not None else ["tools/status.py"]
     widths, top = map(int, a.size.split("x"))
 
     dest = Path(tempfile.mkdtemp(prefix="dashboard-captures-"))
@@ -152,8 +225,16 @@ def main() -> int:
 
     import dashboard
     from benchlib import jobs as tv
+    home = Path(tempfile.mkdtemp(prefix="dashboard-captures-home-"))
+    demo = ["env", "-i", f"HOME={home}", "PATH=/usr/local/bin:/usr/bin:/bin",
+            "TERM=xterm-256color", "COLORTERM=truecolor", "BENCH_TERMINAL=1",
+            f"BENCH_DASHBOARD={dest}", f"LANG={os.environ.get('LANG', 'C.UTF-8')}",
+            *([f"BENCH_LANG={os.environ['BENCH_LANG']}"] if os.environ.get("BENCH_LANG") else []),
+            r"PS1=\[\e[1;32m\]user@bench\[\e[0m\]:\[\e[1;34m\]~/llm-bench\[\e[0m\]$ ",
+            "bash", "--norc", "--noprofile"]
+    # Never the real session in a capture: a demo shell in the mirror's folder.
     app = dashboard.Dashboard(folder=dest, start_llamaswap=False, reading=1,
-                          terminal=False)   # never the real session in a capture
+                              terminal=not a.no_terminal, terminal_command=demo)
 
     async def run():
         async with app.run_test(size=(widths, top)) as pilot:
@@ -171,6 +252,11 @@ def main() -> int:
                     progress(running[-1], dest)
                     if app.selection is not running[-1]:
                         app._select(running[-1])
+            if not a.no_terminal:   # typed at the end, so that they show the run's progress
+                terminal = app.query_one("#terminal")
+                for c in typed:
+                    terminal.type_text(c + "\r")
+                    await pilot.pause(2.0)
             app.action_tab("job-log" if a.tab == "log" else a.tab)
             app.clear_notifications()
             await pilot.pause(1.5)
@@ -185,7 +271,12 @@ def main() -> int:
         asyncio.run(run())
     finally:
         done.set()
+        try:   # the demo shell's daemon lives in the mirror: stop it
+            os.kill(int((dest / "terminal.pid").read_text().split()[0]), 15)
+        except (OSError, ValueError):
+            pass
         shutil.rmtree(dest, ignore_errors=True)
+        shutil.rmtree(home, ignore_errors=True)
     print(_("written"), a.output)
     if a.png:
         print(_("written"), as_png(a.output))

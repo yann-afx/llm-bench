@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -20,8 +21,14 @@ sys.path.insert(0, str(ROOT))
 from benchlib import jobs as tv  # noqa: E402
 from benchlib.i18n import _  # noqa: E402
 
-FOLDER = ROOT / ".dashboard"
+FOLDER = Path(os.environ["BENCH_DASHBOARD"]) if os.environ.get("BENCH_DASHBOARD") \
+    else ROOT / ".dashboard"
 
+
+
+def _shown(f: Path) -> str:
+    """A log's path, relative to the bench when it is inside it."""
+    return str(f.relative_to(ROOT)) if f.is_relative_to(ROOT) else str(f)
 
 def _json(f: Path, default=None):
     try:
@@ -74,7 +81,7 @@ def state(n_done: int = 5) -> dict:
                              None),
                 "last_line": next((l for l in reversed(lines) if l.strip()), ""),
                 "pause_requested": f.with_suffix(".stop").exists(),
-                "log": str(f.relative_to(ROOT)),
+                "log": _shown(f),
             })
         elif len(done_jobs) < n_done:
             info = _json(f.with_suffix(".infos.json"), {}) or {}
@@ -84,7 +91,7 @@ def state(n_done: int = 5) -> dict:
                 "duration_s": round(float(end.group(3))) if end.group(3) else None,
                 "end": round(start + float(end.group(3))) if end.group(3) else None,
                 "resume": info.get("resume") if end.group(2) == tv.PAUSED else None,
-                "log": str(f.relative_to(ROOT)),
+                "log": _shown(f),
             })
     return {
         "dashboard_open": opened,

@@ -9,11 +9,12 @@ Banc de comparaison de modèles locaux pour le développement web, sur une machi
 Python 3.11+ sans dépendance. Le banc parle à n'importe quelle API compatible
 OpenAI (llama-server, llama-swap, Ollama, LM Studio, vLLM).
 
-![Le tableau de bord pendant un run : file d'attente, courbes de la machine, progression et sortie du modèle en direct](docs/images/dashboard-run.png)
+![Le tableau de bord pendant un run : file d'attente, terminal, courbes de la machine, progression et sortie du modèle en direct](docs/images/dashboard-run.png)
 
 *Le tableau de bord pendant un run des tâches publiques (gpt-oss-20b, RTX 3060). À gauche
-la file d'attente ; à droite les courbes de la machine, la progression et ce que le modèle
-écrit, en direct.*
+la file d'attente et, dessous, le terminal, où votre agent IA de code peut travailler à côté
+de la file (ici `tools/status.py`) ; à droite les courbes de la machine, la progression et ce
+que le modèle écrit, en direct.*
 
 ## Avec votre agent IA
 
@@ -182,7 +183,8 @@ sessions précédentes, pour relire leur journal. État et journaux : `.dashboar
 ![Disposition « table » (Ctrl+B) : une ligne par travail, avec début, durée, avancement, modèle et résultat](docs/images/dashboard-list.png)
 
 *Disposition « table » (Ctrl+B) : une ligne par travail, avec son avancement et son
-résultat ; ici le journal du run en cours (F6).*
+résultat, le terminal en bande sous la liste (F10 : plein écran), et la description du run
+en cours (F12).*
 
 ## Ajouter une tâche
 

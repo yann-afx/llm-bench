@@ -55,7 +55,8 @@ from benchlib.i18n import _
 from benchlib.console import ProgressState, Stream
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-FOLDER = ROOT_DIR / ".dashboard"
+FOLDER = Path(os.environ["BENCH_DASHBOARD"]) if os.environ.get("BENCH_DASHBOARD") \
+    else ROOT_DIR / ".dashboard"
 # GPU: the bench's model options, or the Strata commands that load a model (tune, bench,
 # serve, launch...); local extensions add more (extensions.GPU).
 USES_GPU = re.compile(r"(^|\s)--(model|profile)(\s|=)"

@@ -11,10 +11,12 @@ role**, with measurements. It can also serve as a before/after measure for fine-
 Python 3.11+, no dependency. The bench talks to any OpenAI-compatible API (llama-server,
 llama-swap, Ollama, LM Studio, vLLM).
 
-![The dashboard during a run: queue, machine curves, progress and the model's live output](docs/images/dashboard-run.png)
+![The dashboard during a run: queue, terminal, machine curves, progress and the model's live output](docs/images/dashboard-run.png)
 
 *The dashboard during a run of the public tasks (gpt-oss-20b, RTX 3060). On the left, the
-queue; on the right, the machine curves, the progress and what the model is writing, live.*
+queue and, under it, the terminal, where your AI coding agent can run beside the queue (here
+`tools/status.py`); on the right, the machine curves, the progress and what the model is
+writing, live.*
 
 ## With your AI agent
 
@@ -174,8 +176,8 @@ logs. State and logs: `.dashboard/`.
 
 ![The "table" layout (Ctrl+B): one row per job, with start, duration, progress, model and result](docs/images/dashboard-list.png)
 
-*The "table" layout (Ctrl+B): one row per job, with its progress and result; here the log of
-the current run (F6).*
+*The "table" layout (Ctrl+B): one row per job, with its progress and result, the terminal as
+a band under the list (F10: full screen), and the description of the current run (F12).*
 
 ## Adding a task
 

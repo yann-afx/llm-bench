@@ -89,6 +89,10 @@ not wait for the GPU queue and has no log in `jobs/`. Queue work with
 
 To stop the session itself: `exit` in it, or `kill $(cat .dashboard/terminal.pid)`.
 
+`BENCH_DASHBOARD=<folder>` makes the dashboard's library and tools (`tools/status.py`,
+`tools/submit.py`) use another folder than `.dashboard/`; `tools/readme-captures.py` uses it
+for its demo terminal, which reads the mirror, never your queue.
+
 ### Capabilities
 
 `capabilities.json`:

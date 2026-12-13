@@ -35,7 +35,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from benchlib.i18n import _  # noqa: E402
 
-FOLDER = Path(__file__).resolve().parent.parent / ".dashboard"
+FOLDER = Path(os.environ["BENCH_DASHBOARD"]) if os.environ.get("BENCH_DASHBOARD") \
+    else Path(__file__).resolve().parent.parent / ".dashboard"
 END = re.compile(r"^# exit code (-?\d+), (\w+)")
 
 

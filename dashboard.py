@@ -785,10 +785,13 @@ class Dashboard(App):
                                  "pause", "resume", "remove"})
 
     def __init__(self, *, folder: Path = FOLDER, start_llamaswap: bool = True,
-                 reading: int = 0, terminal: bool = True):
-        """terminal=False: no terminal session (screenshots, tests)."""
+                 reading: int = 0, terminal: bool = True,
+                 terminal_command: list[str] | None = None):
+        """terminal=False: no terminal session (tests). terminal_command: the program of
+        the terminal session instead of the user's shell (screenshots)."""
         super().__init__()
         self.with_terminal = terminal
+        self.terminal_command = terminal_command
         self.reading = reading                # process number of the main dashboard, or 0
         self.theme_file = folder / "theme.txt"
         self.layout_file = folder / "layout.txt"
@@ -852,6 +855,7 @@ class Dashboard(App):
                     yield RichLog(id="log-llama", max_lines=5000, wrap=False, min_width=40)
             with Vertical(id="terminal-frame"):
                 yield Terminal(folder=self.jobs.folder, cwd=Path(__file__).resolve().parent,
+                               command=self.terminal_command,
                                active=self.with_terminal, id="terminal")
         yield Footer()
 
