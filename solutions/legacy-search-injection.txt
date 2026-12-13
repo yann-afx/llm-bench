@@ -1,0 +1,5 @@
+<<<<<<< SEARCH
+        $rows = $DB->raw("SELECT * FROM customers WHERE name LIKE '%" . $term . "%' ORDER BY name");
+=======
+        $rows = $DB->query('SELECT * FROM customers WHERE name LIKE ? ORDER BY name', ['%' . $term . '%']);
+>>>>>>> REPLACE

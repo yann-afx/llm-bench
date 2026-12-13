@@ -1,0 +1,34 @@
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace App\Enum;
+
+enum OrderStatus: string
+{
+    case Draft = 'draft';
+    case Paid = 'paid';
+    case Shipped = 'shipped';
+    case Cancelled = 'cancelled';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Draft => 'Brouillon',
+            self::Paid => 'Payée',
+            self::Shipped => 'Expédiée',
+            self::Cancelled => 'Annulée',
+        };
+    }
+
+    public function canTransitionTo(self $next): bool
+    {
+        return match ($this) {
+            self::Draft => in_array($next, [self::Paid, self::Cancelled], true),
+            self::Paid => in_array($next, [self::Shipped, self::Cancelled], true),
+            self::Shipped, self::Cancelled => false,
+        };
+    }
+}
+```

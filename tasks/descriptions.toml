@@ -1,0 +1,16 @@
+# One-line summary of each task, for the "Description" tab of the dashboard.
+# Documentation only: nothing here is sent to the models (the instruction stays the one,
+# in English, of the task file). Complete it when a task is added.
+
+front-gutenberg-edit = "Write the edit component of a \"Notice\" Gutenberg block (JSX, @wordpress packages)."
+front-jquery-cart = "Fix three defects of a jQuery cart script: inert added lines, total not recomputed, invalid quantities."
+front-js-format = "Create a dependency-free JavaScript module with two functions: a price in French format, and an accent-free slug."
+front-vue-quantity = "Create a v-model compatible Vue 3 quantity picker component (Bootstrap 5)."
+sf-twig-bootstrap = "Create the Twig template of the product list (Bootstrap 5 table, empty list case)."
+sf-entity = "Create the Doctrine entity Product with PHP 8 attributes."
+sf-enum = "Create the OrderStatus enum with its labels and its allowed transitions."
+sf-service = "Create the service that computes a cart's totals, excluding and including tax."
+legacy-cancellable = "Add to the Order class an isCancellable() method based on the status and the age of the payment."
+legacy-findall-limit = "Add an optional limit parameter to Model::findAll() without breaking anything."
+legacy-search-injection = "Fix an SQL injection in Customer::search() without changing its behaviour."
+legacy-total = "Fix Order::total(), which ignores quantities and the discount."

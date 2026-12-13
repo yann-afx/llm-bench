@@ -1,0 +1,25 @@
+<<<<<<< SEARCH
+     * @param string               $orderBy ex. "created_at DESC"
+     *
+     * @return static[]
+     */
+    public static function findAll(array $where = [], string $orderBy = ''): array
+=======
+     * @param string               $orderBy ex. "created_at DESC"
+     * @param int|null             $limit   nombre maximal de lignes, null = pas de limite
+     *
+     * @return static[]
+     */
+    public static function findAll(array $where = [], string $orderBy = '', ?int $limit = null): array
+>>>>>>> REPLACE
+
+<<<<<<< SEARCH
+            $sql .= ' ORDER BY ' . $orderBy;
+        }
+=======
+            $sql .= ' ORDER BY ' . $orderBy;
+        }
+        if ($limit !== null) {
+            $sql .= ' LIMIT ' . (int) $limit;
+        }
+>>>>>>> REPLACE

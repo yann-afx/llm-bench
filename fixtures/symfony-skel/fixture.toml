@@ -1,0 +1,5 @@
+# Fresh Symfony 7.4 skeleton, installed in app/ by setup.sh.
+root = "app"
+link = ["vendor"]
+ready = "vendor/autoload.php"
+setup = "run fixtures/symfony-skel/setup.sh (Composer required)"

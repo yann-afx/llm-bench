@@ -1,0 +1,17 @@
+# Fake legacy project: home-made framework, PHP 8.2, no Composer or namespaces.
+link = []
+setup = "nothing to install (PHP + pdo_sqlite are enough)"
+ready = "inc/bootstrap.php"
+
+[[gates]]
+name = "syntax"
+cmd = "php -l {target}"
+
+[[gates]]
+name = "phpstan"
+cmd = "phpstan analyse --no-progress --error-format=raw --level=5 {target}"
+requires = ["phpstan"]
+
+[[gates]]
+name = "existing-tests"
+cmd = "php tests/run.php"

@@ -1,0 +1,28 @@
+```twig
+{% extends 'base.html.twig' %}
+
+{% block body %}
+    {% if products is empty %}
+        <div class="alert alert-info">Aucun produit</div>
+    {% else %}
+        <table class="table table-striped">
+            <thead>
+                <tr>
+                    <th>Nom</th>
+                    <th>Description</th>
+                    <th class="text-end">Prix</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for product in products %}
+                    <tr>
+                        <td>{{ product.name }}</td>
+                        <td>{{ product.description }}</td>
+                        <td class="text-end">{{ (product.priceCents / 100)|number_format(2, ',', ' ') }} €</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% endif %}
+{% endblock %}
+```

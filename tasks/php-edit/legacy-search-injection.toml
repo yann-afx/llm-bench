@@ -1,0 +1,16 @@
+id = "legacy-search-injection"
+fixture = "legacy-maison"
+mode = "blocks"
+target = "models/Customer.php"
+context = ["inc/Db.php"]
+check = "checks/legacy-search-injection.php"
+prompt = """
+Customer::search() is vulnerable to SQL injection.
+Fix it without changing its behaviour: search by part of the name, results sorted by
+name, array of Customer objects.
+"""
+
+[[gates]]
+name = "behaviour"
+cmd = "php {check}"
+feedback = false

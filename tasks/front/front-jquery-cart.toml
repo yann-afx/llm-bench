@@ -1,0 +1,23 @@
+id = "front-jquery-cart"
+fixture = "front"
+mode = "blocks"
+target = "js/cart.js"
+context = ["cart.html"]
+check = "checks/front-jquery-cart.mjs"
+prompt = """
+This jQuery cart script has three defects to fix:
+1. the rows added with the « Ajouter un article » button react neither to the
+   « Retirer » button nor to a quantity change: use event delegation on #cart;
+2. the total is not recomputed when a row is removed;
+3. an empty, invalid or negative quantity gives a wrong total: it must count as zero.
+Keep the file's style (jQuery, var, no module).
+"""
+
+[[gates]]
+name = "eslint"
+cmd = "node_modules/.bin/eslint {target}"
+
+[[gates]]
+name = "behaviour"
+cmd = "node {check}"
+feedback = false

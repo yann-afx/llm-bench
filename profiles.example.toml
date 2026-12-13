@@ -1,0 +1,63 @@
+# Named test profiles for llm-bench. Copy this file to profiles.toml and adapt it.
+#
+#   ./bench.py profiles                         list profiles and batches
+#   ./bench.py profiles --show full             print the command a profile expands to
+#   ./bench.py run --profile full --model NAME  run a profile on a model
+#   ./bench.py batch tonight                    queue a batch in the dashboard (dashboard.py)
+#
+# Options typed on the command line win over the profile, e.g.
+#   ./bench.py run --profile full --model NAME --runs 1
+#
+# Keys for bench profiles (tool = "bench", the default):
+#   model, base_url, families, tasks, runs, retries, seed, temperature, max_tokens,
+#   sampling ("neutral", "llamacpp", "qwen-no-penalty"), recall, handoff
+# Keys for understanding profiles (tool = "understanding", understanding/evaluate.py):
+#   model, base_url, project, questions, maps, reading, file_chars, question, runs, seed,
+#   temperature, max_tokens, sampling
+# Every profile may also have: description, extends (name of another profile).
+
+[defaults]
+base_url = "http://localhost:8080/v1"   # llama-swap, or any OpenAI-compatible server
+max_tokens = 8192
+sampling = "neutral"                     # same sampling for every model: fair comparison
+
+[profile.smoke]
+description = "Two short tasks, one pass: does the model answer in the right format?"
+tasks = ["front-js-format", "legacy-total"]
+runs = 1
+
+[profile.trial]
+description = "One pass over every task: a first idea before spending hours"
+runs = 1
+
+[profile.full]
+description = "Every task, three passes (seeds 1-3): the figures worth publishing"
+runs = 3
+
+[profile.php]
+description = "PHP tasks only"
+extends = "full"
+families = ["php-edit", "php-create"]
+
+[profile.front]
+description = "JavaScript / Vue tasks only"
+extends = "full"
+families = ["front"]
+
+# Understanding a codebase: the model gets a map of a project and must name the files that
+# answer each question. Needs a project and a questions file of your own.
+# [profile.understanding]
+# tool = "understanding"
+# project = "~/code/my-project"
+# questions = "understanding/questions-my-project.toml"
+# maps = ["commented"]
+# reading = 3
+
+# A batch queues several runs in the dashboard, one after the other; a failed run does
+# not cancel the next ones. A step is a profile name, or a profile with overrides.
+[batch.tonight]
+description = "Compare two models on the full bench"
+steps = [
+  { profile = "full", model = "model-a" },
+  { profile = "full", model = "model-b" },
+]

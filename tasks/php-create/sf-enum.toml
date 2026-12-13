@@ -1,0 +1,28 @@
+id = "sf-enum"
+fixture = "symfony-skel"
+mode = "whole"
+target = "src/Enum/OrderStatus.php"
+check = "checks/sf-enum.php"
+prompt = """
+Create the enum App\\Enum\\OrderStatus, string-backed, with four cases:
+Draft = 'draft', Paid = 'paid', Shipped = 'shipped', Cancelled = 'cancelled'.
+Add two methods:
+- label(): string returns « Brouillon », « Payée », « Expédiée » or « Annulée »;
+- canTransitionTo(self $next): bool allows only draft → paid, draft → cancelled,
+  paid → shipped, paid → cancelled.
+PHP 8.2, declare(strict_types=1).
+"""
+
+[[gates]]
+name = "syntax"
+cmd = "php -l {target}"
+
+[[gates]]
+name = "phpstan"
+cmd = "vendor/bin/phpstan analyse --no-progress --error-format=raw {target}"
+requires = ["vendor/bin/phpstan"]
+
+[[gates]]
+name = "behaviour"
+cmd = "php {check}"
+feedback = false

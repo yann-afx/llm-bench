@@ -1,0 +1,24 @@
+id = "front-js-format"
+fixture = "front"
+mode = "whole"
+target = "js/format.js"
+check = "checks/front-js-format.mjs"
+prompt = """
+Create a dependency-free ES module that exports two named functions:
+- formatPrice(cents): takes an integer amount in cents and returns a price in French
+  format, for example 123456 → "1 234,56 €" and -1250 → "-12,50 €".
+  The thousands separator and the space before the symbol are normal spaces
+  (U+0020), not non-breaking spaces.
+- slugify(text): lower-cases, removes accents, replaces every run of characters other
+  than letters and digits with a single hyphen, and removes leading and trailing
+  hyphens. Example: "Crème brûlée !" → "creme-brulee".
+"""
+
+[[gates]]
+name = "eslint"
+cmd = "node_modules/.bin/eslint {target}"
+
+[[gates]]
+name = "behaviour"
+cmd = "node {check}"
+feedback = false

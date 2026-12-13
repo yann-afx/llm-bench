@@ -1,0 +1,35 @@
+id = "sf-entity"
+fixture = "symfony-skel"
+mode = "whole"
+target = "src/Entity/Product.php"
+check = "checks/sf-entity.php"
+prompt = """
+Create the Doctrine entity App\\Entity\\Product, mapped with PHP 8 attributes (no annotations):
+- id: auto-generated integer;
+- name: string of at most 120 characters;
+- priceCents: integer;
+- description: text, nullable;
+- createdAt: DateTimeImmutable, initialised in a constructor with no argument.
+Add getId() and getCreatedAt(), as well as the accessors getName/setName,
+getPriceCents/setPriceCents, getDescription/setDescription. The setters return static.
+Every property must be declared, typed and mapped. PHP 8.2, declare(strict_types=1).
+"""
+
+[[gates]]
+name = "syntax"
+cmd = "php -l {target}"
+
+[[gates]]
+name = "phpstan"
+cmd = "vendor/bin/phpstan analyse --no-progress --error-format=raw {target}"
+requires = ["vendor/bin/phpstan"]
+
+[[gates]]
+name = "mapping"
+cmd = "php bin/console doctrine:schema:validate --skip-sync"
+requires = ["bin/console"]
+
+[[gates]]
+name = "behaviour"
+cmd = "php {check}"
+feedback = false

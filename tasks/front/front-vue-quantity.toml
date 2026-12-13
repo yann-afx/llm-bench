@@ -1,0 +1,27 @@
+id = "front-vue-quantity"
+fixture = "front"
+mode = "whole"
+target = "components/QuantityPicker.vue"
+check = "checks/front-vue-quantity.mjs"
+prompt = """
+Create a Vue 3 component with `<script setup>` (JavaScript, no TypeScript): a quantity
+selector compatible with v-model.
+- Props: modelValue (Number, required), min (Number, default 1), max (Number, default 99).
+- Template: a Bootstrap 5 group (input-group) containing a « − » button
+  (aria-label="Diminuer"), an input type="number" field showing the value, and a
+  « + » button (aria-label="Augmenter"). Buttons use btn btn-outline-secondary.
+- The buttons emit update:modelValue with the value decreased or increased by 1.
+  The « − » button is disabled when the value equals min, the « + » button when it
+  equals max.
+- Typing in the field emits update:modelValue with a number clamped between min and max.
+The component keeps no internal state: the value always comes from modelValue.
+"""
+
+[[gates]]
+name = "compilation"
+cmd = "node {bench}/checks/vue-compile.mjs {target}"
+
+[[gates]]
+name = "behaviour"
+cmd = "node {check}"
+feedback = false

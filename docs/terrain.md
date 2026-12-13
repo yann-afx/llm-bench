@@ -1,0 +1,102 @@
+# Building a terrain from your own project
+
+*Version française : [terrain.fr.md](terrain.fr.md). To have an AI coding agent do it with
+you, give it [terrain-prompt.md](terrain-prompt.md).*
+
+The tasks shipped with the bench are short and generic. The models that matter to you are
+the ones that work well **on your code**: its size, its conventions, its history. A private
+terrain is a frozen copy of one of your projects, with tasks taken from what really happened
+in it. It stays on your machine: `terrains/` is ignored by git.
+
+## 0. Choose what to explore
+
+List the kinds of work you want to measure, for example:
+
+| Domain | Typical task |
+|---|---|
+| Bug fixing | a real bug of the project, put back in the code |
+| Security | a missing permission check, an injection |
+| Refactoring | remove dead code, extract a function, without changing behaviour |
+| Feature | a small addition the project really received |
+| Compatibility | code that must run on an older or newer version of the language |
+| Understanding | where in the code is X done? (questions, no change) |
+
+Aim for 5 to 15 tasks, mixing short ones (one function) and long ones (a large file, several
+files to read). Long tasks are the ones that separate the models.
+
+Instead of a project of your own, you can start from the terrains shipped with the bench
+(`fixtures/legacy-maison`, `fixtures/symfony-skel`, `fixtures/front`) and add tasks to them.
+
+## 1. Freeze a copy
+
+```sh
+./bench.py terrain new myproject --from ~/code/myproject --ignore node_modules --ignore vendor
+```
+
+This copies the project into `terrains/myproject/fixtures/myproject/app` (without `.git`),
+notes where and when it came from, and creates the folders of the terrain with commented
+examples. The copy is frozen: the tasks keep working when the real project moves on.
+
+## 2. Make it run on its own
+
+Every task works on a throw-away copy of `app/`, so the project must run there without your
+real environment:
+
+- dependencies installed in `app/` (or a `setup.sh` that installs them);
+- a throw-away database: a schema and **fake** data, created by the checks (SQLite, or a
+  database created and dropped by the check);
+- **no secrets and no personal data**: replace keys, passwords, e-mails, customer data.
+
+## 3. Gates of the terrain
+
+In `fixtures/myproject/fixture.toml`, list the checks every change must pass: syntax
+(`php -l {target}`, `node --check {target}`, `python3 -m py_compile {target}`), and the
+project's own tests if it has some. When it has none, write **characterisation tests**: a
+script that records what the main pages or functions return today, and fails when that
+changes. This is what catches a model that fixes the bug and breaks something else.
+
+## 4. Tasks
+
+The best tasks come from the project's history: a bug that was fixed, a refactoring that was
+done. Put the code back as it was before, and the real fix becomes the reference solution.
+
+For each task:
+
+1. `tasks/myproject/<id>.toml` (start from `TASK.toml.example`): the target file, the files
+   given as context, and the **instructions in English**, written as to a colleague: what is
+   wrong or what is wanted, not how to do it.
+2. `checks/<id>.<ext>`: a script that exits with 0 when the change is right. It tests the
+   **behaviour** (call the function, load the page, query the database), not the text of the
+   code, so that any correct solution passes. Mark it `feedback = false` so that the model
+   does not see its output: it must not be able to tune its answer to the test.
+3. `solutions/<id>.txt`: the reference answer, in the format the model must use (the whole
+   file in a code block for `mode = "whole"`, SEARCH/REPLACE blocks for `mode = "blocks"`).
+4. `./bench.py selftest --task <id>`: the untouched code must **fail** the checks, and the
+   reference solution must **pass** them. Otherwise the task measures nothing.
+
+Placeholders in the gate commands: `{target}`, `{check}`, `{terrain}` (the terrain's folder,
+for its own scripts), `{bench}` (the bench, for its shared helpers in `checks/`).
+
+## 5. Understanding questions (optional)
+
+`understanding/questions-myproject.toml`: questions such as "where is a user's password checked
+at login?", with the files a good answer must cite. The model gets a map of the project and
+may ask to read a few files before answering:
+
+```sh
+./understanding/evaluate.py --project terrains/myproject/fixtures/myproject/app \
+  --questions terrains/myproject/understanding/questions-myproject.toml --model NAME
+```
+
+## 6. Use it
+
+The terrain's tasks form a family named after it:
+
+```toml
+[profile.myproject]
+families = ["myproject"]
+runs = 3
+```
+
+Never put the questions or the solutions of a terrain into data used to train or fine-tune
+a model: the terrain would stop measuring anything for that model.

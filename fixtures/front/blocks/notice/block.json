@@ -1,0 +1,13 @@
+{
+    "$schema": "https://schemas.wp.org/trunk/block.json",
+    "apiVersion": 3,
+    "name": "bench/notice",
+    "title": "Encart",
+    "category": "text",
+    "textdomain": "bench",
+    "attributes": {
+        "content": { "type": "string", "source": "html", "selector": "p" },
+        "type": { "type": "string", "default": "info" }
+    },
+    "editorScript": "file:./index.js"
+}

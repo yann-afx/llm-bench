@@ -1,0 +1,17 @@
+<<<<<<< SEARCH
+    public function markPaid(): void
+=======
+    public function isCancellable(): bool
+    {
+        if ($this->status === self::STATUS_DRAFT) {
+            return true;
+        }
+        if ($this->status === self::STATUS_PAID) {
+            return now() - (int) $this->paid_at <= 14 * 86400;
+        }
+
+        return false;
+    }
+
+    public function markPaid(): void
+>>>>>>> REPLACE

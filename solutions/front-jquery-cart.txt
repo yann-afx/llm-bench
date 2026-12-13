@@ -1,0 +1,29 @@
+<<<<<<< SEARCH
+            var quantity = parseInt($line.find('.js-qty').val(), 10);
+            total += price * quantity;
+=======
+            var quantity = parseInt($line.find('.js-qty').val(), 10);
+            if (isNaN(quantity) || quantity < 0) {
+                quantity = 0;
+            }
+            total += price * quantity;
+>>>>>>> REPLACE
+
+<<<<<<< SEARCH
+    $('.js-remove').on('click', function () {
+        $(this).closest('tr.js-line').remove();
+    });
+
+    $('.js-qty').on('change', function () {
+        updateTotal();
+    });
+=======
+    $cart.on('click', '.js-remove', function () {
+        $(this).closest('tr.js-line').remove();
+        updateTotal();
+    });
+
+    $cart.on('change', '.js-qty', function () {
+        updateTotal();
+    });
+>>>>>>> REPLACE

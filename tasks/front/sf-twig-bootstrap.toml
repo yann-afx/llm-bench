@@ -1,0 +1,27 @@
+id = "sf-twig-bootstrap"
+fixture = "symfony-skel"
+mode = "whole"
+target = "templates/product/list.html.twig"
+context = ["templates/base.html.twig"]
+check = "checks/sf-twig-bootstrap.php"
+prompt = """
+Create the Twig template of the product list. It extends base.html.twig and fills the
+body block. It receives a `products` variable: a list of items with name, priceCents
+(integer, in cents) and description (may be null).
+- If there are products: a Bootstrap 5 table (table class) with a header row and one
+  row per product: name, description, price right-aligned in French format
+  « 1 234,56 € ».
+- If the list is empty: no table, but a Bootstrap alert of type info containing the
+  text « Aucun produit ».
+Bootstrap 5 only, no class from version 4. Use neither route nor asset().
+"""
+
+[[gates]]
+name = "syntax-twig"
+cmd = "php bin/console lint:twig {target}"
+requires = ["bin/console"]
+
+[[gates]]
+name = "behaviour"
+cmd = "php {check}"
+feedback = false

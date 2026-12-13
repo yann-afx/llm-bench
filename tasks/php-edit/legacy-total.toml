@@ -1,0 +1,17 @@
+id = "legacy-total"
+fixture = "legacy-maison"
+mode = "blocks"
+target = "models/Order.php"
+context = ["models/OrderLine.php"]
+check = "checks/legacy-total.php"
+prompt = """
+The Order::total() method is wrong: it ignores the lines' quantity and the discount.
+Fix it. The total is the sum of (quantity × unit price), reduced by discount_percent
+per cent, rounded to the nearest cent.
+The result remains an integer amount in cents.
+"""
+
+[[gates]]
+name = "behaviour"
+cmd = "php {check}"
+feedback = false

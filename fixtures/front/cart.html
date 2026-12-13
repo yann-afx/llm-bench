@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="fr">
+<body>
+<table id="cart" class="table">
+    <tbody>
+    <tr class="js-line" data-price="1000">
+        <td>Clavier</td>
+        <td><input type="number" class="form-control js-qty" value="2" min="0"></td>
+        <td><button type="button" class="btn btn-sm btn-outline-danger js-remove">Retirer</button></td>
+    </tr>
+    <tr class="js-line" data-price="250">
+        <td>Câble</td>
+        <td><input type="number" class="form-control js-qty" value="4" min="0"></td>
+        <td><button type="button" class="btn btn-sm btn-outline-danger js-remove">Retirer</button></td>
+    </tr>
+    </tbody>
+</table>
+<p>Total : <span id="cart-total"></span></p>
+<button type="button" id="add-line" class="btn btn-primary">Ajouter un article</button>
+<script src="js/cart.js"></script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+# Generated, bulky or machine-specific
+.venv/
+__pycache__/
+node_modules/
+vendor/
+.sandbox/
+.dashboard/
+logs/
+captures/
+results/
+understanding/results/
+connaissances/*.db
+fixtures/symfony-skel/app/
+.claude/settings.local.json
+
+# Your own configuration (the repository ships the *.example.* files)
+profiles.toml
+llama-swap.yaml
+
+# Private terrains: built from your own projects, never published (see docs/terrain.md)
+terrains/
+
+# Your notebook and your agent's (docs/notebook/README.md)
+/carnet/
+
+# Local extensions of the dashboard, for your own tools (benchlib/extensions.py)
+local_extensions.py

@@ -1,0 +1,30 @@
+id = "sf-service"
+fixture = "symfony-skel"
+mode = "whole"
+target = "src/Service/CartTotalCalculator.php"
+context = ["src/Dto/CartLine.php"]
+check = "checks/sf-service.php"
+prompt = """
+Create the service App\\Service\\CartTotalCalculator, a final class with no dependency,
+with two public methods that take an iterable of CartLine and return an integer
+amount in cents:
+- totalExcludingTax(iterable $lines): int: sum of quantity × unit price;
+- totalIncludingTax(iterable $lines): int: sum of the amounts including tax, each line
+  being rounded to the nearest cent before adding.
+A line whose quantity is less than or equal to zero throws an InvalidArgumentException.
+PHP 8.2, declare(strict_types=1), complete types and documentation of the iterables.
+"""
+
+[[gates]]
+name = "syntax"
+cmd = "php -l {target}"
+
+[[gates]]
+name = "phpstan"
+cmd = "vendor/bin/phpstan analyse --no-progress --error-format=raw {target}"
+requires = ["vendor/bin/phpstan"]
+
+[[gates]]
+name = "behaviour"
+cmd = "php {check}"
+feedback = false

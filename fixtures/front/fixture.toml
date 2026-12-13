@@ -1,0 +1,4 @@
+# Front terrain: plain JS, jQuery, Vue 3, Gutenberg block (React). Bootstrap 5.
+link = ["node_modules"]
+ready = "node_modules/.bin/eslint"
+setup = "run `npm install` in fixtures/front"

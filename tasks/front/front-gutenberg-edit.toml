@@ -1,0 +1,26 @@
+id = "front-gutenberg-edit"
+fixture = "front"
+mode = "whole"
+target = "blocks/notice/edit.js"
+context = ["blocks/notice/block.json", "blocks/notice/index.js"]
+check = "checks/front-gutenberg-edit.mjs"
+prompt = """
+Write the edit component of the Gutenberg block « Encart » (default export, JSX,
+imports from the @wordpress/* packages, never the wp global).
+- The root element receives useBlockProps with the classes `notice` and
+  `notice-<type>`, where <type> is the type attribute.
+- The text is a RichText with tagName "p", bound to the content attribute, with a
+  placeholder.
+- In the sidebar (InspectorControls), a PanelBody contains a SelectControl bound to
+  the type attribute, with three options: info, warning, error.
+- All visible texts go through __() with the "bench" text domain.
+"""
+
+[[gates]]
+name = "syntax-jsx"
+cmd = "node_modules/.bin/esbuild {target} --loader:.js=jsx --log-level=error --outfile=/dev/null"
+
+[[gates]]
+name = "behaviour"
+cmd = "node {check}"
+feedback = false

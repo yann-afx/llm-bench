@@ -1,0 +1,12 @@
+# Le projet n'a ni Composer ni autoload : sans ce fichier, PHPStan analyse le
+# fichier cible seul et ne connaît ni Model, ni les autres modèles, ni helpers.php.
+parameters:
+    scanDirectories:
+        - inc
+        - models
+    # Model expose les colonnes par __get/__set : toute propriété est valide.
+    universalObjectCratesClasses:
+        - Model
+    ignoreErrors:
+        # Model::find() et findAll() font « new static() », voulu dans cet active-record.
+        - identifier: new.static

@@ -1,0 +1,135 @@
+"""The generate → check → retry loop of one task, against a fake OpenAI server
+(benchlib/runner.py). Uses the real public tasks and their real checks: needs php
+and node, like the bench itself."""
+import json
+import shutil
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from benchlib import client, runner
+
+# The module-level switch of client.py that turns streaming on.
+STREAM_FLAG = "STREAM" if hasattr(client, "STREAM") else "FLUX"
+
+
+class FakeServer:
+    """Answers each /chat/completions call with the next scripted text and keeps the requests."""
+
+    def __init__(self, answers: list[str]):
+        self.answers = list(answers)
+        self.requests: list[dict] = []
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                fake.requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                text = fake.answers.pop(0)
+                body = json.dumps({
+                    "choices": [{"message": {"content": text}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 100, "completion_tokens": 20},
+                    "timings": {"prompt_per_second": 1000.0, "predicted_per_second": 50.0},
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}/v1"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def solution(task_id: str) -> str:
+    return (runner.ROOT / "solutions" / f"{task_id}.txt").read_text()
+
+
+def task(task_id: str) -> runner.Task:
+    (t,) = runner.load_tasks(task_id=task_id)
+    return t
+
+
+@unittest.skipUnless(shutil.which("php") and shutil.which("node"), "php and node are needed")
+class RunTask(unittest.TestCase):
+    def setUp(self):
+        self.stream = getattr(client, STREAM_FLAG)
+        setattr(client, STREAM_FLAG, False)
+
+    def tearDown(self):
+        setattr(client, STREAM_FLAG, self.stream)
+
+    def run_with(self, task_id: str, answers: list[str]) -> tuple[dict, FakeServer]:
+        server = FakeServer(answers)
+        try:
+            record = runner.run_task(task(task_id), "fake-model", server.url, retries=2)
+        finally:
+            server.close()
+        return record, server
+
+    def test_blocks_solution_passes_first_time(self):
+        record, server = self.run_with("legacy-total", [solution("legacy-total")])
+        self.assertTrue(record["passed"])
+        self.assertTrue(record["first_pass"])
+        self.assertTrue(record["clean_edit"])
+        self.assertEqual(record["attempts"], 1)
+        self.assertEqual(record["attempt_log"][0]["pattern"], "passed")
+        self.assertEqual((record["prompt_tokens"], record["completion_tokens"]), (100, 20))
+        self.assertEqual(record["gen_tps"], [50.0])
+        system, user = server.requests[0]["messages"]
+        self.assertEqual(system["content"], runner.SYSTEM_BLOCKS)
+        self.assertIn("File to change:", user["content"])
+
+    def test_unusable_answer_then_solution(self):
+        record, server = self.run_with("legacy-total", ["I would change the total.",
+                                                        solution("legacy-total")])
+        self.assertTrue(record["passed"])
+        self.assertFalse(record["first_pass"])
+        self.assertFalse(record["clean_edit"])
+        self.assertEqual([l["pattern"] for l in record["attempt_log"]], ["format", "passed"])
+        retry = server.requests[1]["messages"][-1]["content"]
+        self.assertIn("Your answer is unusable: no SEARCH/REPLACE block found", retry)
+        self.assertIn("applied to the original file", retry)
+
+    def test_hidden_check_failure_never_leaks_the_check(self):
+        record, server = self.run_with("front-js-format", ["```js\nexport const x = 1;\n```"] * 3)
+        self.assertFalse(record["passed"])
+        self.assertEqual(record["attempts"], 3)
+        self.assertEqual(len(server.requests), 3)
+        failed = record["failure"]
+        self.assertTrue(failed)
+        hidden = [g for g in task("front-js-format").gates if g.get("feedback") is False]
+        check_text = task("front-js-format").check.read_text()
+        for req in server.requests[1:]:
+            feedback = req["messages"][-1]["content"]
+            if any(g["name"] == failed for g in hidden):
+                self.assertIn("The expected behaviour is not met.", feedback)
+            for line in check_text.splitlines():
+                if len(line.strip()) > 30:
+                    self.assertNotIn(line.strip(), feedback)
+
+    def test_whole_file_solution(self):
+        record, server = self.run_with("front-js-format", [solution("front-js-format")])
+        self.assertTrue(record["passed"])
+        self.assertIsNone(record["clean_edit"])
+        self.assertEqual(server.requests[0]["messages"][0]["content"], runner.SYSTEM_WHOLE)
+
+
+class Pattern(unittest.TestCase):
+    def test_old_records_without_pattern(self):
+        self.assertEqual(runner.pattern({"error": "x"}), "server")
+        self.assertEqual(runner.pattern({"finish_reason": "length"}), "truncated")
+        self.assertEqual(runner.pattern({"edit_error": "no block"}), "format")
+        self.assertEqual(runner.pattern({"gates": {"lint": "pass", "behaviour": "fail"}}), "behaviour")
+        self.assertEqual(runner.pattern({"gates": {"lint": "pass"}}), "passed")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,20 @@
+id = "legacy-cancellable"
+fixture = "legacy-maison"
+mode = "blocks"
+target = "models/Order.php"
+context = ["inc/helpers.php"]
+check = "checks/legacy-cancellable.php"
+prompt = """
+Add to the Order class a public method `isCancellable(): bool`.
+Rules:
+- a draft order can always be cancelled;
+- a paid order can be cancelled if its payment (paid_at) is 14 days old or less;
+- a shipped or already cancelled order never can.
+Use the project's now() function for the current time, not time().
+Do not change any existing method.
+"""
+
+[[gates]]
+name = "behaviour"
+cmd = "php {check}"
+feedback = false

@@ -1,0 +1,17 @@
+id = "legacy-findall-limit"
+fixture = "legacy-maison"
+mode = "blocks"
+target = "inc/Model.php"
+context = ["inc/Db.php"]
+check = "checks/legacy-findall-limit.php"
+prompt = """
+Add to Model::findAll() a third optional parameter `?int $limit = null` that limits
+the number of rows returned. Without a limit, the current behaviour does not change.
+Existing calls with one or two arguments must keep working exactly as before. Update
+the documentation block.
+"""
+
+[[gates]]
+name = "behaviour"
+cmd = "php {check}"
+feedback = false

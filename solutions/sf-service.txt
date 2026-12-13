@@ -1,0 +1,47 @@
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace App\Service;
+
+use App\Dto\CartLine;
+
+final class CartTotalCalculator
+{
+    /**
+     * @param iterable<CartLine> $lines
+     */
+    public function totalExcludingTax(iterable $lines): int
+    {
+        $total = 0;
+        foreach ($lines as $line) {
+            $total += $this->lineAmount($line);
+        }
+
+        return $total;
+    }
+
+    /**
+     * @param iterable<CartLine> $lines
+     */
+    public function totalIncludingTax(iterable $lines): int
+    {
+        $total = 0;
+        foreach ($lines as $line) {
+            $total += (int) round($this->lineAmount($line) * (1 + $line->vatRate / 100));
+        }
+
+        return $total;
+    }
+
+    private function lineAmount(CartLine $line): int
+    {
+        if ($line->quantity <= 0) {
+            throw new \InvalidArgumentException('La quantité doit être strictement positive.');
+        }
+
+        return $line->quantity * $line->unitPriceCents;
+    }
+}
+```

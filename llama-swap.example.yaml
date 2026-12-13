@@ -1,0 +1,48 @@
+# llama-swap configuration for llm-bench: copy it to llama-swap.yaml and adapt it.
+#
+#   cp llama-swap.example.yaml llama-swap.yaml
+#
+# Each entry is a model name (the one given to --model) and the command that serves it with
+# an OpenAI-compatible API on ${PORT}. llama-swap starts the command the first time the
+# model is asked for, and stops the previous one: one model at a time on the card.
+# The dashboard (./dashboard.py) starts llama-swap with this file and --watch-config.
+#
+# Never edit this file while a run is going: llama-swap reloads it and restarts the model.
+# Use tools/llama-swap-entry.py, submitted with tools/submit.py --gpu (see
+# docs/setup.md). Paths below are examples: replace them with yours.
+
+# Seconds a model has to answer its health check after starting (default 120). Large
+# models read from a SATA disk can need more.
+healthCheckTimeout: 600
+
+models:
+  # A dense model fully in VRAM, served by llama.cpp. --cache-ram 0: no prompt cache in RAM
+  # (with 16 GB of RAM it makes the machine swap during long runs).
+  # Reasoning off: the bench measures the answer, and reasoning models otherwise spend
+  # their token budget thinking (check it with the smoke profile).
+  "qwen35-9b-q8":
+    cmd: >
+      llama-server --port ${PORT} --cache-ram 0
+      -m /models/Qwen3.5-9B-Q8_0.gguf
+      -ngl 99 -c 32768 -fa on --reasoning-budget 0
+
+  # A mixture-of-experts model larger than the VRAM: attention and cache on the card, part
+  # of the experts in RAM. --fit on lets llama.cpp choose the split (or set --n-cpu-moe N
+  # yourself: lower it while the VRAM is not full).
+  "gpt-oss-20b":
+    cmd: >
+      llama-server --port ${PORT} --cache-ram 0
+      -m /models/gpt-oss-20b-MXFP4.gguf
+      -c 32768 -fa on --fit on
+
+  # Any other engine that serves the OpenAI API works the same way: give its command, and
+  # the path llama-swap polls to know it is ready.
+  "mymodel-custom-engine":
+    cmd: /opt/engine/serve --port ${PORT} --model /models/mymodel
+    checkEndpoint: /v1/models
+
+  # A server you start yourself (Ollama, LM Studio, vLLM on another machine...): llama-swap
+  # only forwards the requests.
+  # "remote-model":
+  #   proxy: http://192.168.1.20:8000
+  #   cmd: sleep infinity

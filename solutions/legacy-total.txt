@@ -1,0 +1,11 @@
+<<<<<<< SEARCH
+            $total += $line->unit_price;
+        }
+
+        return $total;
+=======
+            $total += $line->quantity * $line->unit_price;
+        }
+
+        return (int) round($total * (100 - $this->discount_percent) / 100);
+>>>>>>> REPLACE
