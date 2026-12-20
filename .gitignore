@@ -15,6 +15,7 @@ fixtures/symfony-skel/app/
 
 # Your own configuration (the repository ships the *.example.* files)
 profiles.toml
+watch.toml
 llama-swap.yaml
 
 # Private terrains: built from your own projects, never published (see docs/terrain.md)

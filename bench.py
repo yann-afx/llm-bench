@@ -13,6 +13,7 @@
     ./bench.py terrain new NAME --from DIR   private terrain made from one of your projects
     ./bench.py terrain list              lists the private terrains (terrains/)
     ./bench.py notebook                  creates notebook/: state and decisions (private)
+    ./bench.py watch [list|seen NAME]    tool watch: what changed in your engines and tools
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from benchlib import client, extensions, handoff, profiles, record, report, runner
+from benchlib import client, extensions, handoff, profiles, record, report, runner, watch
 from benchlib.display import duration, table
 from benchlib.console import ProgressReporter
 from benchlib.i18n import _
@@ -304,6 +305,74 @@ def cmd_handoffs(args) -> int:
     return 0
 
 
+def cmd_watch(args) -> int:
+    """Tool watch (benchlib/watch.py): checks the items of watch.toml and reports changes."""
+    try:
+        data = watch.load(Path(args.watch) if args.watch else None)
+    except watch.WatchError as exc:
+        print(_("watch: {error}").format(error=exc), file=sys.stderr)
+        return 2
+    if data.get("_missing"):
+        print(_("no {path}: copy watch.example.toml to watch.toml and fill it in").format(
+            path=data["_path"]), file=sys.stderr)
+        return 1
+    state = watch.load_state()
+    if args.action == "list":
+        pending = set(watch.pending(data, state))
+        lines = []
+        for name, item in data["item"].items():
+            entry = state.get("items", {}).get(name, {})
+            last = entry.get("last", {})
+            seen = entry.get("seen")
+            if isinstance(seen, list):
+                seen = _("{n} repositories").format(n=len(seen))
+            cut = lambda v: v if v is None or len(v) <= 32 else v[:31] + "…"
+            lines.append([name, item["source"], item["status"], cut(seen),
+                          cut(last.get("latest")), "●" if name in pending else "",
+                          entry.get("error", "")[:40] or None])
+        print(table([_("Item"), _("Source"), _("Status"), _("Seen"), _("Latest"),
+                     _("New"), _("Error")], lines))
+        print("\n" + _("last check: {date}").format(date=state.get("checked") or "–"))
+        return 0
+    if args.action == "seen":
+        if not args.names and not args.all:
+            print(_("give the names of the items, or --all"), file=sys.stderr)
+            return 2
+        unknown = [n for n in args.names if n not in data["item"]]
+        if unknown:
+            print(_("unknown items: {names}").format(names=", ".join(unknown)), file=sys.stderr)
+            return 2
+        done = watch.mark_seen(state, None if args.all else args.names)
+        watch.save_state(state)
+        print(_("marked as seen: {names}").format(names=", ".join(done) or "–"))
+        return 0
+    if args.due and not watch.due(data, state):
+        print(_("checked less than {hours} h ago ({date}): nothing to do").format(
+            hours=data["defaults"].get("interval_hours", 24), date=state["checked"]))
+        return 0
+    changes, errors = watch.update(data, state)
+    finds, discover_errors = [], {}
+    if data.get("discover") and not args.no_discover:
+        from benchlib import discover
+        known = {i["repo"] for i in data["item"].values() if i["source"] == "hf"}
+        finds, discover_errors = discover.run(data, state, watch.http_json,
+                                              github_headers=watch._github_headers(),
+                                              known_extra=known)
+    watch.save_state(state)
+    text = watch.report(data, changes, errors, state["checked"])
+    if finds or discover_errors:
+        from benchlib import discover
+        text += "\n" + "\n".join(discover.report_lines(finds, discover_errors))
+    path = watch.write_report(text, changes, errors, state["checked"], finds=finds)
+    if args.json:
+        print(path.with_suffix(".json").read_text())
+    else:
+        print(text, end="")
+        print("\n" + _("(report written to {path})").format(path=path.relative_to(ROOT)),
+              file=sys.stderr)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -384,6 +453,18 @@ def main() -> int:
 
     p = sub.add_parser("notebook", help=_("create notebook/ (state and decisions, private)"))
     p.set_defaults(func=cmd_notebook)
+
+    p = sub.add_parser("watch", help=_("tool watch: what changed in your engines, models and tools"))
+    p.add_argument("action", nargs="?", choices=["check", "list", "seen"], default="check")
+    p.add_argument("names", nargs="*", metavar="NAME")
+    p.add_argument("--all", action="store_true", help=_("seen: every item"))
+    p.add_argument("--due", action="store_true",
+                   help=_("check only if the last check is older than interval_hours"))
+    p.add_argument("--json", action="store_true", help=_("print the JSON report"))
+    p.add_argument("--no-discover", action="store_true",
+                   help=_("only the items followed, not the discovery sections"))
+    p.add_argument("--watch", metavar="FILE", help=_("a file other than watch.toml"))
+    p.set_defaults(func=cmd_watch)
 
     argv = sys.argv[1:]
     profile_name, profile_argv = None, []

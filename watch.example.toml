@@ -1,0 +1,75 @@
+# Tool watch (./bench.py watch, benchlib/watch.py): the engines, models and tools you use
+# or have set aside. Copy this file to watch.toml (ignored by git) and fill it in.
+#
+# source      github (repo) | npm (package) | pypi (package) | hf (repo) | hf-author (author)
+# status      adopted | watching | dropped
+# version     the one in use: if the latest differs, it is reported as a change
+# llama_swap  llama-swap entries that depend on it: the report proposes a trial for each
+# reason      why it was set aside; revisit_if: what would make it worth a new look
+
+[defaults]
+interval_hours = 24          # ./bench.py watch --due checks at most this often
+trial_profile = "smoke"      # profile of the trial commands proposed for a change
+
+[item.llama-cpp]
+source = "github"
+repo = "ggml-org/llama.cpp"
+status = "adopted"
+llama_swap = ["gpt-oss-20b"]
+note = "Inference engine of most entries"
+
+[item.llama-swap]
+source = "github"
+repo = "mostlygeek/llama-swap"
+status = "adopted"
+
+[item.gpt-oss-20b-gguf]
+source = "hf"
+repo = "ggml-org/gpt-oss-20b-GGUF"
+status = "adopted"
+llama_swap = ["gpt-oss-20b"]
+note = "A new revision may change the chat template or the quantization"
+
+[item.unsloth-gguf]
+source = "hf-author"
+author = "unsloth"
+match = "GGUF"               # only the repositories whose name matches
+status = "watching"
+note = "New GGUF quantizations of recent models"
+
+[item.vllm]
+source = "pypi"
+package = "vllm"
+status = "dropped"
+reason = "needs more VRAM than this machine has for the models we compare"
+revisit_if = ["a GPU with more VRAM", "GGUF support good enough for MoE models"]
+
+# ── Discovery: what you have not tried yet (benchlib/discover.py) ──
+[machine]                    # what a model must fit; adapt to your hardware and rules
+vram_gb = 12
+ram_gb = 32
+min_bits = 4                 # lowest quantization you accept
+dense_max_gb = 12            # largest dense model at min_bits
+moe_max_gb = 28              # largest mixture of experts at min_bits (experts in RAM)
+min_params_b = 3
+
+[discover.models]
+source = "hf-models"         # trending and recent Hugging Face models
+sort = ["trendingScore", "createdAt"]
+pipeline = "text-generation"
+days = 21
+min_likes = 20
+exclude = ["uncensored", "abliterated", "roleplay", "nsfw"]
+known = ["openai/gpt-oss-20b"]   # families already tried: their derivatives are reported apart
+
+[discover.engines]
+source = "github-search"     # recent repositories, most starred first
+queries = ["llm inference engine", "gguf inference", "moe offload"]
+days = 30
+min_stars = 50
+exclude = ["apple silicon", "trainium"]   # words of hardware you do not have
+
+[discover.forum]
+source = "feed"              # any RSS or Atom feed: a forum, a blog, a Bluesky profile (/rss)
+url = "https://huggingface.co/blog/feed.xml"
+keywords = ["gguf", "moe", "inference", "quantization"]

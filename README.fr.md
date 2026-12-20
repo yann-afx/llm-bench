@@ -29,6 +29,7 @@ Donnez-lui ensuite le prompt de la mission :
 | Cadrer un test et choisir les modèles adaptés à son matériel | [framing.fr.md](docs/framing.fr.md) | [framing-prompt.md](docs/framing-prompt.md) |
 | Bâtir un terrain privé à partir d'un de ses projets | [terrain.fr.md](docs/terrain.fr.md) | [terrain-prompt.md](docs/terrain-prompt.md) |
 | Lancer une comparaison et en analyser les résultats | – | [campaign-prompt.md](docs/campaign-prompt.md) |
+| Suivre ses moteurs, modèles et outils, et essayer ce qui change | [watch.fr.md](docs/watch.fr.md) | [AGENTS.md](AGENTS.md), « Tool watch » |
 
 L'agent pilote le tableau de bord par des fichiers : [docs/dashboard-api.md](docs/dashboard-api.md)
 (déposer, annuler, mettre en pause, lire l'état et les journaux, rendre compte de sa progression).

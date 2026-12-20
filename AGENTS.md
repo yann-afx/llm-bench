@@ -21,11 +21,14 @@ which may correct itself. Results are JSON lines in `results/<model>/<date>.json
 | Dashboard and its queue | `./dashboard.py`; queue and job logs in `.dashboard/` |
 | Guides | `docs/setup.md`, `docs/framing.md`, `docs/terrain.md` |
 | The user's notebook: state, next steps, decisions | `notebook/` (created by `./bench.py notebook`, ignored by git) |
+| Tool watch: engines, models and tools followed | `watch.toml` (copy of `watch.example.toml`), reports in `results/watch/` |
 
 ## At the start and at the end of a session
 
 1. Read `notebook/HANDOFF.md` and `notebook/decisions.md` if they exist (otherwise suggest
    `./bench.py notebook` to the user), then `tools/status.py`: what is running and queued.
+   If `watch.toml` exists, run `./bench.py watch list`: a `●` marks a change not yet looked
+   at (see "Tool watch" below).
 2. Follow the decisions recorded there; if one seems wrong, say so, but do not reverse it.
 3. Before you stop, propose an update of `notebook/HANDOFF.md` (state, results worth knowing,
    next steps, what waits for the user) and add the decisions taken to `notebook/decisions.md`,
@@ -46,6 +49,7 @@ for it; otherwise the notebook is the reference, and nothing in the bench needs 
 ./bench.py terrain new NAME --from DIR           # private terrain from one of the user's projects
 ./bench.py terrain list
 ./bench.py notebook                              # creates notebook/ from docs/notebook/
+./bench.py watch [--due] | watch list | watch seen NAME   # tool watch (docs/watch.md)
 ./understanding/evaluate.py --profile NAME --model MODEL   # understanding questions
 python3 -m unittest discover -s tests -t .       # the bench's own tests
 ```
@@ -72,6 +76,7 @@ tools/runs-history.py sql "SELECT …"     # then query it (schema: … schema)
 tools/llama-swap-entry.py list             # entries of llama-swap.yaml
 tools/submit.py --gpu "tools/llama-swap-entry.py add NAME --cmd '…'"
                                              # add / edit / remove an entry, between runs
+tools/gguf-template-check.py MODEL.gguf [--upstream ORG/REPO]   # chat template of a new GGUF
 ```
 
 You may be running in the dashboard's own terminal (`BENCH_TERMINAL=1`): the user then
@@ -111,6 +116,35 @@ ends with `# exit code N, <state>, duration S s`.
 7. **Private terrains stay private.** Never copy anything from `terrains/` into the tracked
    tree, a commit, an issue or a message to an outside service.
 8. Report what you did, what you checked and what you did not, including your own mistakes.
+
+## Tool watch
+
+`./bench.py watch` checks the engines, models and tools of `watch.toml` (GitHub releases,
+npm, PyPI, Hugging Face repositories and authors) and writes `results/watch/<date>.md`. For
+each change it reports, until the user marks it with `./bench.py watch seen NAME`:
+
+1. Read the release notes or the new repositories (the link is in the report).
+2. Judge the change against the item: what it is used for (`note`, `llama_swap`), or why it
+   was set aside (`reason`) and what would make it worth a new look (`revisit_if`). Say
+   plainly when nothing relevant changed.
+3. If it is worth it, prepare a trial and show it to the user, without running anything:
+   what to install or download (versions, sizes), the llama-swap entry to add or change
+   (`tools/llama-swap-entry.py … --dry-run`), and the trial commands of the report (the
+   `smoke` profile, or the user's `trial_profile`). Before the first launch of a downloaded
+   GGUF, run `tools/gguf-template-check.py` on it: a repackaged model can hide orders or a
+   shell command in its chat template (December 2026). Queue them only once the user agrees,
+   and the llama-swap change as a `--gpu` job, between two runs (rule 1).
+4. Once the user has decided, mark the item as seen, and update `version`, `status` or
+   `revisit_if` in `watch.toml` if the decision changes them.
+
+The report may end with a **Discovery** part (`[discover.*]` of `watch.toml`): models and
+engines the user has not tried, found by topic. Triage it: keep the few candidates that fit
+`[machine]` and the user's work (an engine for their GPU, a family new to them, a
+quantization of a family they use that changes size or quality), say in one line why each
+one is worth a trial, and drop the rest without listing it. Claims measured only by their
+author stay claims: say so. Each find appears in one report only, so triage it then.
+
+The check only reads public pages; it sends GITHUB_TOKEN and HF_TOKEN when they are set.
 
 ## Typical missions
 

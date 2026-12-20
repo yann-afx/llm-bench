@@ -30,6 +30,7 @@ prompt of the mission:
 | Frame a test and choose models that fit your hardware | [framing.md](docs/framing.md) | [framing-prompt.md](docs/framing-prompt.md) |
 | Build a private terrain from one of your projects | [terrain.md](docs/terrain.md) | [terrain-prompt.md](docs/terrain-prompt.md) |
 | Run a comparison and analyse the results | - | [campaign-prompt.md](docs/campaign-prompt.md) |
+| Follow your engines, models and tools, and try what changes | [watch.md](docs/watch.md) | [AGENTS.md](AGENTS.md), "Tool watch" |
 
 The agent drives the dashboard through files: [docs/dashboard-api.md](docs/dashboard-api.md)
 (submit, cancel, pause, read the state and the logs, report progress). It analyses runs with
