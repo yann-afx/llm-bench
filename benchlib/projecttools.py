@@ -51,18 +51,23 @@ search_code "function upload" includes/
 TOOL_BLOCK_RE = re.compile(r"```tool[ \t]*\n(.*?)```", re.DOTALL)
 NATIVE_CALL_RE = re.compile(r"<tool_call>\s*(.*?)(?:</tool_call>|\Z)", re.DOTALL)
 NATIVE_FUNC_RE = re.compile(r"<function=([\w-]+)>?")
-NATIVE_PARAM_RE = re.compile(r"<parameter=(.*?)(?:</parameter>|(?=<parameter=)|</function>|\Z)", re.DOTALL)
+NATIVE_PARAM_RE = re.compile(r"<parameter[=>](.*?)(?:</parameter>|(?=<parameter[=>])|</function>|\Z)", re.DOTALL)
+# <function=read_file index.php 1 50> or <function=read_file>index.php</parameter>
+TEXT_IN_FUNC_RE = re.compile(r"<function=[\w-]+(?:[ \t]+([^\n<]+?)>?[ \t]*(?=\n|<|\Z)|>[ \t]*([^\s<][^\n<]*))")
 NAMED_PARAM_RE = re.compile(r"([A-Za-z_]\w*)>(.*)", re.DOTALL)
 # <tool_call>tool NEWLINE search_code "x" . NEWLINE </tool>: the text call in native tags
-TEXT_IN_NATIVE_RE = re.compile(r"\A(?:tool[ \t]*\n)?\s*((?:list_files|search_code|read_file|find_symbol|callers)\b[^\n<]*)")
-# Native parameter names, in the order of the positional arguments.
-NATIVE_ORDER = {
-    "list_files": ["dir", "path", "directory"],
-    "search_code": ["pattern", "path", "file", "regex", "query"],
-    "read_file": ["file", "path", "start", "start_line", "end", "end_line"],
-    "find_symbol": ["name", "symbol"],
-    "callers": ["name", "symbol", "function"],
+TEXT_IN_NATIVE_RE = re.compile(r"\A(?:tool>?[ \t]*\n)?\s*((?:list_files|search_code|read_file|find_symbol|callers)\b[^\n<]*)")
+# Native parameter names accepted for each positional argument.
+NATIVE_SLOTS = {
+    "list_files": [("dir", "path", "directory")],
+    "search_code": [("pattern", "regex", "query"), ("path", "file", "dir")],
+    "read_file": [("file", "path"), ("start", "start_line"), ("end", "end_line")],
+    "find_symbol": [("name", "symbol")],
+    "callers": [("name", "symbol", "function")],
 }
+# <parameter=index.php> NEWLINE 251: a value written where the name should be
+VALUE_AS_NAME_RE = re.compile(r"(\S*[./]\S*)>\s*(?:\n(.*))?", re.DOTALL)
+QUOTED_RE = re.compile(r"""(["'])((?:\\.|(?!\1).)*)\1(?:\s+(\S+))?""", re.DOTALL)
 
 PHP_DEF_RE = re.compile(
     r"^\s*(?:(?:public|private|protected|static|final|abstract)\s+)*function\s+&?(\w+)\s*\(", re.IGNORECASE)
@@ -89,25 +94,26 @@ def _text_call(line: str) -> Call:
 
 
 def _native_args(name: str, body: str) -> list[str]:
-    """Arguments of a native call, in positional order; a parameter written without its
-    name (<parameter=index.php</parameter>) keeps the place where it was written."""
+    """Arguments of a native call, in positional order. Named parameters take their place;
+    those written without a name (<parameter=index.php</parameter>) fill the others."""
     named, unnamed = {}, []
     for raw in NATIVE_PARAM_RE.findall(body):
-        if m := NAMED_PARAM_RE.match(raw):
-            named[m.group(1)] = m.group(2).strip()
-            continue
         value = raw.strip()
-        if value.startswith(('"', "'")):
-            try:
-                unnamed += shlex.split(value)
-                continue
-            except ValueError:
-                pass
-        if value:
-            unnamed.append(value)
-    order = NATIVE_ORDER.get(name, [])
-    return ([named[k] for k in order if k in named]
-            + [v for k, v in named.items() if k not in order] + unnamed)
+        if m := NAMED_PARAM_RE.fullmatch(value):
+            named[m.group(1)] = m.group(2).strip()
+        elif m := VALUE_AS_NAME_RE.fullmatch(value):
+            unnamed += [v.strip() for v in m.groups() if v and v.strip()]
+        elif m := QUOTED_RE.fullmatch(value):
+            unnamed += [v for v in m.group(2, 3) if v]
+        elif value:
+            unnamed.append(value[1:] if value[0] in "\"'" else value)   # quote never closed
+    args = []
+    for aliases in NATIVE_SLOTS.get(name, []):
+        key = next((k for k in aliases if k in named), None)
+        args.append(named.pop(key) if key else unnamed.pop(0) if unnamed else "")
+    while args and not args[-1]:
+        args.pop()
+    return args + list(named.values()) + unnamed
 
 
 def parse_call(text: str) -> Call | None:
@@ -119,6 +125,11 @@ def parse_call(text: str) -> Call | None:
     if native and not edits.BLOCK_RE.search(text):
         body = native[-1]
         if func := NATIVE_FUNC_RE.search(body):
+            if (m := TEXT_IN_FUNC_RE.search(body)) and (inline := m.group(1) or m.group(2)):
+                call = _text_call(f"{func.group(1)} {inline}")
+                if len(call.args) > 1 or call.error:
+                    return call
+                body = f"<parameter={call.args[0]}</parameter>" + body if call.args else body
             return Call(func.group(1), _native_args(func.group(1), body))
         if m := TEXT_IN_NATIVE_RE.match(body):
             return _text_call(m.group(1))
@@ -197,6 +208,8 @@ class ProjectTools:
         return "\n".join(chosen) if chosen else f"no file under {d}"
 
     def search_code(self, pattern: str, path: str | None = None) -> str:
+        if r"\|" in pattern and not re.search(r"(?<!\\)\|", pattern):
+            pattern = pattern.replace(r"\|", "|")      # "or" written as in grep
         try:
             rx = re.compile(pattern, re.IGNORECASE)
         except re.error as e:
@@ -249,7 +262,7 @@ class ProjectTools:
         if tool is None:
             return f"Error: unknown tool {call.name!r}. Tools: list_files, search_code, read_file, find_symbol, callers."
         func, low, high = tool
-        if not low <= len(call.args) <= high:
+        if not low <= len(call.args) <= high or (low and not call.args[0]):
             return f"Error: {call.name} takes {low} to {high} argument(s), got {len(call.args)}."
         try:
             return func(*call.args)

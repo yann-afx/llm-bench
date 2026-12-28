@@ -69,9 +69,33 @@ class Tools(unittest.TestCase):
                 ('<tool_call>\n<function=search_code>\n<parameter="time stamp" .\n</parameter>\n'
                  "</function>\n</tool_call>", "search_code", ["time stamp", "."]),
                 ("<tool_call>\n<function=callers>\n<parameter=$doc->canRead</parameter>\n</function>",
-                 "callers", ["$doc->canRead"])):
+                 "callers", ["$doc->canRead"]),
+                ("<tool_call>\n<function=read_file>\n<parameter=index.php>\n251\n</parameter>\n"
+                 "<parameter=end>\n287\n</parameter>\n</function>\n</tool_call>",
+                 "read_file", ["index.php", "251", "287"]),
+                ("<tool_call>\n<function=read_file>\n<parameter=a/b.php>\n</parameter>\n"
+                 "<parameter=start>\n311\n</parameter>\n</function>\n</tool_call>",
+                 "read_file", ["a/b.php", "311"]),
+                ("<tool_call>\n<function=read_file>\n<parameter=end>9</parameter>\n"
+                 "<parameter=a.php</parameter>\n</function>\n</tool_call>", "read_file", ["a.php", "", "9"]),
+                ('<tool_call>\n<function=search_code>\n<parameter="function up|time\\(\n</parameter>\n'
+                 "<parameter=*.php\n</parameter>\n</function>\n</tool_call>",
+                 "search_code", ["function up|time\\(", "*.php"]),
+                ('<tool_call>tool>\nsearch_code "a b" .\n</tool>', "search_code", ["a b", "."]),
+                ('<tool_call>\n<function=search_code "a b" .\n</parameter>\n</function>\n</tool_call>',
+                 "search_code", ["a b", "."]),
+                ("<tool_call>\n<function=read_file>a/b.php</read_file>\n<parameter=start_line>573</parameter>\n"
+                 "<parameter=end_line>700\n</parameter>\n</function>\n</tool_call>",
+                 "read_file", ["a/b.php", "573", "700"]),
+                ("<tool_call>\n<function=read_file\n<parameter>\n<parameter>\na.php\n</parameter>\n"
+                 "</function>\n</tool_call>", "read_file", ["a.php"])):
             call = pt.parse_call(text)
             self.assertEqual((call.name, call.args, call.error), (name, args, None), text)
+
+    def test_or_written_as_in_grep(self):
+        self.assertEqual(self.tools.search_code(r"listAll\|class Doc"),
+                         self.tools.search_code("listAll|class Doc"))
+        self.assertIn("no matching", self.tools.search_code(r"zzz|function\|class"))
 
     def test_dot_is_the_whole_project(self):
         self.assertEqual(self.tools.list_files("."), self.tools.list_files())
