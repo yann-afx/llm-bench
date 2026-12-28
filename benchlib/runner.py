@@ -65,7 +65,9 @@ SYSTEM_FILES = (
 # files, every file in full, or nothing but search tools (benchlib/projecttools.py).
 PROJECT_VIEWS = ("tree", "full", "tools")
 MAX_TOOL_CALLS = 12          # per task, every attempt included
-TOOL_OUTPUTS_KEPT = 4        # the last outputs stay whole; older ones are shortened
+TOOL_CONTEXT = 50000         # characters of the conversation above which old outputs are
+                             # shortened: about 14k tokens, so that answers fit in 32k
+TOOL_OUTPUTS_KEPT = 4        # the last outputs always stay whole
 TOOL_OUTPUT_OLD = 1500       # characters kept of an older output
 SYSTEM_TOOLS = (
     "\n\nBefore answering, explore the project with tools: at most {calls} calls for "
@@ -401,10 +403,14 @@ class _Explorer:
                     edits.safe_path(call.args[0]) == self.target:
                 self.record["read_target"] = True
             output += f"\n\n({self.left()} tool call(s) left)"
+        size = sum(len(m["content"]) for m in messages) + len(text) + len(output)
         for i in self.outputs[:-(TOOL_OUTPUTS_KEPT - 1) or None]:
+            if size <= TOOL_CONTEXT:
+                break
             old = messages[i]["content"]
             if len(old) > TOOL_OUTPUT_OLD and not old.endswith("[... older output shortened ...]"):
                 messages[i]["content"] = old[:TOOL_OUTPUT_OLD] + "\n[... older output shortened ...]"
+                size -= len(old) - len(messages[i]["content"])
         messages += [{"role": "assistant", "content": text},
                      {"role": "user", "content": output}]
         self.outputs.append(len(messages) - 1)

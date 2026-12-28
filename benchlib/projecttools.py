@@ -54,14 +54,18 @@ NATIVE_FUNC_RE = re.compile(r"<function=([\w-]+)>?")
 NATIVE_PARAM_RE = re.compile(r"<parameter[=>](.*?)(?:</parameter>|(?=<parameter[=>])|</function>|\Z)", re.DOTALL)
 # <function=read_file index.php 1 50> or <function=read_file>index.php</parameter>
 TEXT_IN_FUNC_RE = re.compile(r"<function=[\w-]+(?:[ \t]+([^\n<]+?)>?[ \t]*(?=\n|<|\Z)|>[ \t]*([^\s<][^\n<]*))")
+# <function=search_code> NEWLINE "x" *.php NEWLINE </function>
+BODY_TEXT_RE = re.compile(r"<function=[\w-]+>\s*\n([^<\n]+)\n")
+# <read_file>index.php</read_file>
+NAME_AS_TAG_RE = re.compile(r"\A<(list_files|search_code|read_file|find_symbol|callers)>([^<\n]*)")
 NAMED_PARAM_RE = re.compile(r"([A-Za-z_]\w*)>(.*)", re.DOTALL)
 # <tool_call>tool NEWLINE search_code "x" . NEWLINE </tool>: the text call in native tags
-TEXT_IN_NATIVE_RE = re.compile(r"\A(?:tool>?[ \t]*\n)?\s*((?:list_files|search_code|read_file|find_symbol|callers)\b[^\n<]*)")
+TEXT_IN_NATIVE_RE = re.compile(r"\A(?:tool)?>?\s*((?:list_files|search_code|read_file|find_symbol|callers)\b[^\n<]*)")
 # Native parameter names accepted for each positional argument.
 NATIVE_SLOTS = {
     "list_files": [("dir", "path", "directory")],
-    "search_code": [("pattern", "regex", "query"), ("path", "file", "dir")],
-    "read_file": [("file", "path"), ("start", "start_line"), ("end", "end_line")],
+    "search_code": [("pattern", "regex", "query"), ("path", "file", "dir", "file_path")],
+    "read_file": [("file", "path", "file_path", "filename"), ("start", "start_line"), ("end", "end_line")],
     "find_symbol": [("name", "symbol")],
     "callers": [("name", "symbol", "function")],
 }
@@ -98,7 +102,7 @@ def _native_args(name: str, body: str) -> list[str]:
     those written without a name (<parameter=index.php</parameter>) fill the others."""
     named, unnamed = {}, []
     for raw in NATIVE_PARAM_RE.findall(body):
-        value = raw.strip()
+        value = re.sub(r"</[^>\n]*>?$", "", raw.strip()).strip()     # index.php</index.php
         if m := NAMED_PARAM_RE.fullmatch(value):
             named[m.group(1)] = m.group(2).strip()
         elif m := VALUE_AS_NAME_RE.fullmatch(value):
@@ -130,7 +134,12 @@ def parse_call(text: str) -> Call | None:
                 if len(call.args) > 1 or call.error:
                     return call
                 body = f"<parameter={call.args[0]}</parameter>" + body if call.args else body
-            return Call(func.group(1), _native_args(func.group(1), body))
+            args = _native_args(func.group(1), body)
+            if not args and (m := BODY_TEXT_RE.search(body)):
+                return _text_call(f"{func.group(1)} {m.group(1)}")
+            return Call(func.group(1), args)
+        if m := NAME_AS_TAG_RE.match(body):
+            return _text_call(f"{m.group(1)} {m.group(2)}")
         if m := TEXT_IN_NATIVE_RE.match(body):
             return _text_call(m.group(1))
         return Call("?", error="tool call without a function name")

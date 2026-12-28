@@ -88,7 +88,15 @@ class Tools(unittest.TestCase):
                  "<parameter=end_line>700\n</parameter>\n</function>\n</tool_call>",
                  "read_file", ["a/b.php", "573", "700"]),
                 ("<tool_call>\n<function=read_file\n<parameter>\n<parameter>\na.php\n</parameter>\n"
-                 "</function>\n</tool_call>", "read_file", ["a.php"])):
+                 "</function>\n</tool_call>", "read_file", ["a.php"]),
+                ("<tool_call>\n<function=read_file>\n<parameter=index.php</index.php</parameter>\n"
+                 "</function>\n</tool_call>", "read_file", ["index.php"]),
+                ("<tool_call>\n<function=read_file>\n<parameter=file_path>\na.php\n</parameter>\n"
+                 "<parameter=start>\n5\n</parameter>\n</function>\n</tool_call>", "read_file", ["a.php", "5"]),
+                ('<tool_call>\n<function=search_code>\n"a b" *.php\n</function>\n</tool_call>',
+                 "search_code", ["a b", "*.php"]),
+                ("<tool_call>\n<read_file>inc/a.php</read_file>", "read_file", ["inc/a.php"]),
+                ("<tool_call>tool read_file a.php 1 50\n```", "read_file", ["a.php", "1", "50"])):
             call = pt.parse_call(text)
             self.assertEqual((call.name, call.args, call.error), (name, args, None), text)
 

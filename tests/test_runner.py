@@ -6,9 +6,10 @@ import json
 import shutil
 import threading
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from benchlib import client, runner
+from benchlib import client, projecttools, runner
 
 # The module-level switch of client.py that turns streaming on.
 STREAM_FLAG = "STREAM" if hasattr(client, "STREAM") else "FLUX"
@@ -172,6 +173,21 @@ class RunBlindTask(unittest.TestCase):
         self.assertIn(f"{self.t.target}, lines 1-", output)
         self.assertIn(f"({runner.MAX_TOOL_CALLS - 1} tool call(s) left)", output)
         self.assertNotIn(self.t.target, server.requests[0]["messages"][1]["content"])
+
+    def test_old_outputs_are_shortened_only_when_the_context_fills(self):
+        class Tools:
+            def run(self, call):
+                return "x" * 6000
+        for limit, shortened in ((50000, 0), (20000, 2)):
+            explorer = runner._Explorer.__new__(runner._Explorer)
+            explorer.tools, explorer.target, explorer.outputs = Tools(), "a.php", []
+            explorer.record = {"tool_calls": [], "read_target": False}
+            messages = [{"role": "system", "content": "s"}]
+            with mock.patch.object(runner, "TOOL_CONTEXT", limit):
+                for _ in range(6):
+                    explorer.answer(messages, "call", projecttools.Call("read_file", ["a.php"]), 1)
+            cut = [m for m in messages if m["content"].endswith("[... older output shortened ...]")]
+            self.assertEqual(len(cut), shortened)
 
     def test_tool_budget_is_enforced(self):
         call = "```tool\nlist_files\n```"
