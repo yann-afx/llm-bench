@@ -59,6 +59,24 @@ class Tools(unittest.TestCase):
                              "</parameter>\n<parameter=start_line>3</parameter>\n</function>\n</tool_call>")
         self.assertEqual((call.name, call.args), ("read_file", ["inc/doc.php", "3"]))
 
+    def test_slips_of_the_native_form_are_accepted(self):
+        for text, name, args in (
+                ('<tool_call>tool\nsearch_code "file name" .\n</tool>', "search_code", ["file name", "."]),
+                ("<tool_call>tool\nlist_files\n</tool>", "list_files", []),
+                ("<tool_call>\n<function=read_file>\n<parameter=index.php</parameter>\n"
+                 "<parameter=1</parameter>\n<parameter=250</parameter>\n</function>\n</tool_call>",
+                 "read_file", ["index.php", "1", "250"]),
+                ('<tool_call>\n<function=search_code>\n<parameter="time stamp" .\n</parameter>\n'
+                 "</function>\n</tool_call>", "search_code", ["time stamp", "."]),
+                ("<tool_call>\n<function=callers>\n<parameter=$doc->canRead</parameter>\n</function>",
+                 "callers", ["$doc->canRead"])):
+            call = pt.parse_call(text)
+            self.assertEqual((call.name, call.args, call.error), (name, args, None), text)
+
+    def test_dot_is_the_whole_project(self):
+        self.assertEqual(self.tools.list_files("."), self.tools.list_files())
+        self.assertEqual(self.tools.search_code("function", "./"), self.tools.search_code("function"))
+
     def test_no_call_and_bad_calls(self):
         self.assertIsNone(pt.parse_call("index.php\n```php\n<?php\n```"))
         self.assertIn("unknown tool", self.run_call("```tool\nrm -rf x\n```"))

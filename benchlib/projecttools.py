@@ -11,7 +11,8 @@ The bench runs the call on the sandbox and sends the output back. When the model
 seen enough, it answers with its changes in the files format (benchlib/edits.py). The
 protocol is plain text, so it works with any OpenAI-compatible engine, whether or not
 it parses native tool calls; the native form Qwen models slip into
-(<tool_call><function=NAME><parameter=K>V</parameter>...) is accepted too.
+(<tool_call><function=NAME><parameter=K>V</parameter>...) is accepted too, with its
+usual slips: a parameter without its name, or the text call inside <tool_call>.
 
 Every tool only reads, and only the files the fixture shows (project_ext and
 project_exclude), inside the sandbox.
@@ -50,8 +51,10 @@ search_code "function upload" includes/
 TOOL_BLOCK_RE = re.compile(r"```tool[ \t]*\n(.*?)```", re.DOTALL)
 NATIVE_CALL_RE = re.compile(r"<tool_call>\s*(.*?)(?:</tool_call>|\Z)", re.DOTALL)
 NATIVE_FUNC_RE = re.compile(r"<function=([\w-]+)>?")
-NATIVE_PARAM_RE = re.compile(r"<parameter=([\w-]+)>\s*(.*?)\s*(?:</parameter>|(?=<parameter=)|</function>|\Z)",
-                             re.DOTALL)
+NATIVE_PARAM_RE = re.compile(r"<parameter=(.*?)(?:</parameter>|(?=<parameter=)|</function>|\Z)", re.DOTALL)
+NAMED_PARAM_RE = re.compile(r"([A-Za-z_]\w*)>(.*)", re.DOTALL)
+# <tool_call>tool NEWLINE search_code "x" . NEWLINE </tool>: the text call in native tags
+TEXT_IN_NATIVE_RE = re.compile(r"\A(?:tool[ \t]*\n)?\s*((?:list_files|search_code|read_file|find_symbol|callers)\b[^\n<]*)")
 # Native parameter names, in the order of the positional arguments.
 NATIVE_ORDER = {
     "list_files": ["dir", "path", "directory"],
@@ -77,30 +80,49 @@ class Call:
     error: str | None = None     # the call could not be read
 
 
+def _text_call(line: str) -> Call:
+    try:
+        words = shlex.split(line)
+    except ValueError as e:
+        return Call("?", error=f"cannot read the call ({e}): {line.strip()}")
+    return Call(words[0], words[1:]) if words else Call("?", error="empty tool block")
+
+
+def _native_args(name: str, body: str) -> list[str]:
+    """Arguments of a native call, in positional order; a parameter written without its
+    name (<parameter=index.php</parameter>) keeps the place where it was written."""
+    named, unnamed = {}, []
+    for raw in NATIVE_PARAM_RE.findall(body):
+        if m := NAMED_PARAM_RE.match(raw):
+            named[m.group(1)] = m.group(2).strip()
+            continue
+        value = raw.strip()
+        if value.startswith(('"', "'")):
+            try:
+                unnamed += shlex.split(value)
+                continue
+            except ValueError:
+                pass
+        if value:
+            unnamed.append(value)
+    order = NATIVE_ORDER.get(name, [])
+    return ([named[k] for k in order if k in named]
+            + [v for k, v in named.items() if k not in order] + unnamed)
+
+
 def parse_call(text: str) -> Call | None:
     """The tool call of a turn, or None if the turn has none (it is then the answer)."""
     blocks = TOOL_BLOCK_RE.findall(text)
     if blocks:
-        line = next((l for l in blocks[-1].splitlines() if l.strip()), "")
-        try:
-            words = shlex.split(line)
-        except ValueError as e:
-            return Call("?", error=f"cannot read the call ({e}): {line.strip()}")
-        if not words:
-            return Call("?", error="empty tool block")
-        return Call(words[0], words[1:])
+        return _text_call(next((l for l in blocks[-1].splitlines() if l.strip()), ""))
     native = NATIVE_CALL_RE.findall(text)
     if native and not edits.BLOCK_RE.search(text):
         body = native[-1]
-        func = NATIVE_FUNC_RE.search(body)
-        if not func:
-            return Call("?", error="tool call without a function name")
-        name = func.group(1)
-        params = dict(NATIVE_PARAM_RE.findall(body))
-        order = NATIVE_ORDER.get(name, [])
-        args = [params[k] for k in order if k in params]
-        args += [v for k, v in params.items() if k not in order]
-        return Call(name, args)
+        if func := NATIVE_FUNC_RE.search(body):
+            return Call(func.group(1), _native_args(func.group(1), body))
+        if m := TEXT_IN_NATIVE_RE.match(body):
+            return _text_call(m.group(1))
+        return Call("?", error="tool call without a function name")
     return None
 
 
@@ -116,7 +138,7 @@ class ProjectTools:
         return (self.root / rel).read_text(errors="replace")
 
     def _select(self, path: str | None) -> list[str]:
-        if not path:
+        if not path or path.strip() in (".", "./"):
             return self.files
         norm = edits.safe_path(path)
         if norm is None:
