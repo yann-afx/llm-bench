@@ -1,0 +1,235 @@
+"""Search tools for blind tasks (run option --project-view tools).
+
+The model sees the instructions only. Before answering it may call tools, one per turn,
+in a ```tool code block:
+
+    ```tool
+    search_code "canRead\\(" includes/
+    ```
+
+The bench runs the call on the sandbox and sends the output back. When the model has
+seen enough, it answers with its changes in the files format (benchlib/edits.py). The
+protocol is plain text, so it works with any OpenAI-compatible engine, whether or not
+it parses native tool calls; the native form Qwen models slip into
+(<tool_call><function=NAME><parameter=K>V</parameter>...) is accepted too.
+
+Every tool only reads, and only the files the fixture shows (project_ext and
+project_exclude), inside the sandbox.
+"""
+from __future__ import annotations
+
+import fnmatch
+import re
+import shlex
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import edits
+
+MAX_LINES_READ = 250        # lines per read_file call
+MAX_HITS = 40               # lines per search_code / find_symbol / callers call
+MAX_LINE_CHARS = 200        # a hit longer than this is cut
+
+TOOLS_HELP = """\
+Tools (one call per turn, in a ```tool code block, arguments separated by spaces,
+quoted with "..." when they contain spaces):
+- list_files [DIR]                    the project's files, optionally under DIR
+- search_code PATTERN [PATH]          lines matching the regular expression PATTERN
+                                      (case-insensitive), optionally only in PATH, a
+                                      file, a directory or a glob such as "*.php"
+- read_file FILE [START [END]]        lines START to END of FILE (at most {max_lines}
+                                      lines per call, exactly as they are in the file)
+- find_symbol NAME                    where functions, methods and classes whose name
+                                      contains NAME are defined
+- callers NAME                        the lines that call the function or method NAME
+Example:
+```tool
+search_code "function upload" includes/
+```"""
+
+TOOL_BLOCK_RE = re.compile(r"```tool[ \t]*\n(.*?)```", re.DOTALL)
+NATIVE_CALL_RE = re.compile(r"<tool_call>\s*(.*?)(?:</tool_call>|\Z)", re.DOTALL)
+NATIVE_FUNC_RE = re.compile(r"<function=([\w-]+)>?")
+NATIVE_PARAM_RE = re.compile(r"<parameter=([\w-]+)>\s*(.*?)\s*(?:</parameter>|(?=<parameter=)|</function>|\Z)",
+                             re.DOTALL)
+# Native parameter names, in the order of the positional arguments.
+NATIVE_ORDER = {
+    "list_files": ["dir", "path", "directory"],
+    "search_code": ["pattern", "path", "file", "regex", "query"],
+    "read_file": ["file", "path", "start", "start_line", "end", "end_line"],
+    "find_symbol": ["name", "symbol"],
+    "callers": ["name", "symbol", "function"],
+}
+
+PHP_DEF_RE = re.compile(
+    r"^\s*(?:(?:public|private|protected|static|final|abstract)\s+)*function\s+&?(\w+)\s*\(", re.IGNORECASE)
+CLASS_RE = re.compile(r"^\s*(?:(?:abstract|final)\s+)*(class|interface|trait)\s+(\w+)", re.IGNORECASE)
+# Strings and line comments, left out when counting braces (approximate: enough to know
+# whether a function is inside a class).
+STRING_OR_COMMENT_RE = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|//.*$|#.*$")
+JS_DEF_RE = re.compile(r"^\s*(?:(?:var|let|const)\s+)?(\w+)\s*[:=]\s*function\b")
+
+
+@dataclass
+class Call:
+    name: str
+    args: list[str] = field(default_factory=list)
+    error: str | None = None     # the call could not be read
+
+
+def parse_call(text: str) -> Call | None:
+    """The tool call of a turn, or None if the turn has none (it is then the answer)."""
+    blocks = TOOL_BLOCK_RE.findall(text)
+    if blocks:
+        line = next((l for l in blocks[-1].splitlines() if l.strip()), "")
+        try:
+            words = shlex.split(line)
+        except ValueError as e:
+            return Call("?", error=f"cannot read the call ({e}): {line.strip()}")
+        if not words:
+            return Call("?", error="empty tool block")
+        return Call(words[0], words[1:])
+    native = NATIVE_CALL_RE.findall(text)
+    if native and not edits.BLOCK_RE.search(text):
+        body = native[-1]
+        func = NATIVE_FUNC_RE.search(body)
+        if not func:
+            return Call("?", error="tool call without a function name")
+        name = func.group(1)
+        params = dict(NATIVE_PARAM_RE.findall(body))
+        order = NATIVE_ORDER.get(name, [])
+        args = [params[k] for k in order if k in params]
+        args += [v for k, v in params.items() if k not in order]
+        return Call(name, args)
+    return None
+
+
+class ProjectTools:
+    def __init__(self, root: Path, files: list[str]):
+        self.root = root
+        self.files = files                  # relative paths shown to the model
+        self._symbols: list[tuple[str, int, str, str]] | None = None
+
+    # --- helpers ---------------------------------------------------------------------
+
+    def _text(self, rel: str) -> str:
+        return (self.root / rel).read_text(errors="replace")
+
+    def _select(self, path: str | None) -> list[str]:
+        if not path:
+            return self.files
+        norm = edits.safe_path(path)
+        if norm is None:
+            return []
+        if any(c in norm for c in "*?["):
+            return [f for f in self.files
+                    if fnmatch.fnmatch(f, norm) or fnmatch.fnmatch(f.rsplit("/", 1)[-1], norm)]
+        if norm in self.files:
+            return [norm]
+        prefix = norm.rstrip("/") + "/"
+        return [f for f in self.files if f.startswith(prefix)]
+
+    @staticmethod
+    def _cut(line: str) -> str:
+        line = line.rstrip("\n")
+        return line if len(line) <= MAX_LINE_CHARS else line[:MAX_LINE_CHARS] + " [...]"
+
+    @staticmethod
+    def _capped(hits: list[str], what: str) -> str:
+        if not hits:
+            return f"no {what}"
+        more = len(hits) - MAX_HITS
+        out = "\n".join(hits[:MAX_HITS])
+        return out + (f"\n[... {more} more {what} not shown: narrow the search]" if more > 0 else "")
+
+    def symbols(self) -> list[tuple[str, int, str, str]]:
+        """(file, line, kind, qualified name) of every definition, by regular expressions:
+        PHP functions, methods, classes; JavaScript functions."""
+        if self._symbols is None:
+            found = []
+            for rel in self.files:
+                cls, cls_depth, depth, opened = None, 0, 0, False
+                for i, line in enumerate(self._text(rel).splitlines(), 1):
+                    if m := CLASS_RE.match(line):
+                        cls, cls_depth, opened = m.group(2), depth, False
+                        found.append((rel, i, m.group(1).lower(), cls))
+                    elif m := PHP_DEF_RE.match(line):
+                        if cls and depth > cls_depth:
+                            found.append((rel, i, "method", f"{cls}::{m.group(1)}"))
+                        else:
+                            found.append((rel, i, "function", m.group(1)))
+                    elif rel.endswith(".js") and (m := JS_DEF_RE.match(line)):
+                        found.append((rel, i, "function", m.group(1)))
+                    code = STRING_OR_COMMENT_RE.sub("", line)
+                    depth += code.count("{") - code.count("}")
+                    opened = opened or depth > cls_depth
+                    if cls and opened and depth <= cls_depth:
+                        cls = None
+            self._symbols = found
+        return self._symbols
+
+    # --- tools -----------------------------------------------------------------------
+
+    def list_files(self, d: str | None = None) -> str:
+        chosen = self._select(d)
+        return "\n".join(chosen) if chosen else f"no file under {d}"
+
+    def search_code(self, pattern: str, path: str | None = None) -> str:
+        try:
+            rx = re.compile(pattern, re.IGNORECASE)
+        except re.error as e:
+            return f"invalid regular expression: {e}"
+        chosen = self._select(path)
+        if not chosen:
+            return f"no file matches {path}"
+        hits = [f"{rel}:{i}: {self._cut(line)}" for rel in chosen
+                for i, line in enumerate(self._text(rel).splitlines(), 1) if rx.search(line)]
+        return self._capped(hits, "matching lines")
+
+    def read_file(self, rel: str, start: str | None = None, end: str | None = None) -> str:
+        norm = edits.safe_path(rel)
+        if norm not in self.files:
+            return f"no such file: {rel} (see list_files)"
+        lines = self._text(norm).splitlines(keepends=True)
+        try:
+            a = max(1, int(start)) if start else 1
+            b = int(end) if end else a + MAX_LINES_READ - 1
+        except ValueError:
+            return "START and END must be line numbers"
+        b = min(b, len(lines), a + MAX_LINES_READ - 1)
+        if a > len(lines):
+            return f"{norm} has only {len(lines)} lines"
+        head = f"{norm}, lines {a}-{b} of {len(lines)}:\n"
+        tail = "" if b == len(lines) else f"\n[... file continues: read_file {norm} {b + 1}]"
+        return head + "```\n" + "".join(lines[a - 1:b]) + "```" + tail
+
+    def find_symbol(self, name: str) -> str:
+        low = name.lower().split("::")[-1]
+        hits = [f"{rel}:{i}: {kind} {qn}" for rel, i, kind, qn in self.symbols()
+                if low in qn.lower().split("::")[-1]]
+        return self._capped(hits, "definitions")
+
+    def callers(self, name: str) -> str:
+        short = re.escape(name.split("::")[-1].split("->")[-1])
+        rx = re.compile(rf"(?:->|::|\b){short}\s*\(", re.IGNORECASE)
+        defs = {(rel, i) for rel, i, _, _ in self.symbols()}
+        hits = [f"{rel}:{i}: {self._cut(line.strip())}" for rel in self.files
+                for i, line in enumerate(self._text(rel).splitlines(), 1)
+                if rx.search(line) and (rel, i) not in defs]
+        return self._capped(hits, "calls")
+
+    def run(self, call: Call) -> str:
+        if call.error:
+            return f"Error: {call.error}"
+        tool = {"list_files": (self.list_files, 0, 1), "search_code": (self.search_code, 1, 2),
+                "read_file": (self.read_file, 1, 3), "find_symbol": (self.find_symbol, 1, 1),
+                "callers": (self.callers, 1, 1)}.get(call.name)
+        if tool is None:
+            return f"Error: unknown tool {call.name!r}. Tools: list_files, search_code, read_file, find_symbol, callers."
+        func, low, high = tool
+        if not low <= len(call.args) <= high:
+            return f"Error: {call.name} takes {low} to {high} argument(s), got {len(call.args)}."
+        try:
+            return func(*call.args)
+        except OSError as e:
+            return f"Error: {e}"

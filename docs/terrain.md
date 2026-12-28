@@ -77,6 +77,23 @@ For each task:
 Placeholders in the gate commands: `{target}`, `{check}`, `{terrain}` (the terrain's folder,
 for its own scripts), `{bench}` (the bench, for its shared helpers in `checks/`).
 
+**Blind tasks** (`mode = "files"`): the model is not told which file to change. The
+instructions describe the problem as a bug report would (the URL, what the user sees, the
+constraints), without file or function names; `target` is still the file the check is
+about, but it is not shown. The model answers with a path line before each group of
+SEARCH/REPLACE blocks, or before a whole file in a code block, and may change several files;
+the reference solution uses the same format. What the model sees of the project is a run
+option, `--project-view`:
+
+- `tree`: the list of the project's files, without their content (the floor);
+- `full`: every file in full, before the instructions (needs a long context);
+- `tools`: nothing, but search tools (list_files, search_code, read_file, find_symbol,
+  callers; `benchlib/projecttools.py`), at most 12 calls per task.
+
+The files shown are chosen in `fixture.toml`, above its `[[gates]]` tables:
+`project_ext = [".php", ".js"]` and `project_exclude = [".min.", "jquery"]`. The results
+record the files changed and `found_target`; with tools, also the calls and `read_target`.
+
 ## 5. Understanding questions (optional)
 
 `understanding/questions-myproject.toml`: questions such as "where is a user's password checked

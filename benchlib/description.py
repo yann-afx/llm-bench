@@ -59,6 +59,8 @@ def _task(identifier: str, *, instruction: bool) -> Section:
     lines += [_("Family: {family} · terrain: {terrain}").format(
                   family=cfg["family"], terrain=cfg.get("fixture", "?")),
               (_("File to write in full: {target}") if cfg.get("mode") == "whole"
+               else _("Blind task: the model must find the files; checked file: {target}")
+               if cfg.get("mode") == "files"
                else _("File to modify: {target}")).format(target=target)]
     if cfg.get("context"):
         lines.append(_("Files provided as context: {files}").format(files=", ".join(cfg["context"])))

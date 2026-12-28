@@ -1,0 +1,66 @@
+"""Search tools of blind tasks (benchlib/projecttools.py)."""
+import tempfile
+import unittest
+from pathlib import Path
+
+from benchlib import projecttools as pt
+
+PHP = """<?php
+class Document {
+    public function upload($f) {
+        return move($f);
+    }
+    private static function listAll() {}
+}
+function move($f) { return $f; }
+$d = new Document(); $d->upload($x);
+"""
+
+
+class Tools(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        root = Path(self.dir.name)
+        (root / "inc").mkdir()
+        (root / "inc" / "doc.php").write_text(PHP)
+        (root / "index.php").write_text("<?php\nrequire 'inc/doc.php';\n" + "x;\n" * 300)
+        (root / "secret.txt").write_text("not shown")
+        self.tools = pt.ProjectTools(root, ["inc/doc.php", "index.php"])
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def run_call(self, text: str) -> str:
+        return self.tools.run(pt.parse_call(text))
+
+    def test_find_symbol_knows_methods_and_functions(self):
+        out = self.run_call("```tool\nfind_symbol upload\n```")
+        self.assertEqual(out, "inc/doc.php:3: method Document::upload")
+        self.assertIn("function move", self.run_call("```tool\nfind_symbol move\n```"))
+
+    def test_callers_leave_out_definitions(self):
+        out = self.run_call("```tool\ncallers upload\n```")
+        self.assertEqual(out, "inc/doc.php:9: $d = new Document(); $d->upload($x);")
+
+    def test_search_code_with_a_path_and_quotes(self):
+        out = self.run_call('```tool\nsearch_code "require \'inc" index.php\n```')
+        self.assertEqual(out, "index.php:2: require 'inc/doc.php';")
+        self.assertIn("no file matches", self.run_call("```tool\nsearch_code x secret.txt\n```"))
+
+    def test_read_file_is_capped_and_says_where_to_continue(self):
+        out = self.run_call("```tool\nread_file index.php\n```")
+        self.assertTrue(out.startswith(f"index.php, lines 1-{pt.MAX_LINES_READ} of 302:"))
+        self.assertIn(f"read_file index.php {pt.MAX_LINES_READ + 1}", out)
+        self.assertIn("no such file", self.run_call("```tool\nread_file secret.txt\n```"))
+        self.assertIn("no such file", self.run_call("```tool\nread_file ../etc/passwd\n```"))
+
+    def test_native_qwen_call_is_accepted(self):
+        call = pt.parse_call("<tool_call>\n<function=read_file>\n<parameter=path>\ninc/doc.php\n"
+                             "</parameter>\n<parameter=start_line>3</parameter>\n</function>\n</tool_call>")
+        self.assertEqual((call.name, call.args), ("read_file", ["inc/doc.php", "3"]))
+
+    def test_no_call_and_bad_calls(self):
+        self.assertIsNone(pt.parse_call("index.php\n```php\n<?php\n```"))
+        self.assertIn("unknown tool", self.run_call("```tool\nrm -rf x\n```"))
+        self.assertIn("takes 1 to 3", self.run_call("```tool\nread_file\n```"))
+        self.assertIn("invalid regular expression", self.run_call("```tool\nsearch_code (\n```"))

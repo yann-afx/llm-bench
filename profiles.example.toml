@@ -10,7 +10,9 @@
 #
 # Keys for bench profiles (tool = "bench", the default):
 #   model, base_url, families, tasks, runs, retries, seed, temperature, max_tokens,
-#   sampling ("neutral", "llamacpp", "qwen-no-penalty"), recall, handoff
+#   sampling ("neutral", "llamacpp", "qwen-no-penalty"), recall, handoff,
+#   project_view ("tree", "full" or "tools": what blind tasks show of the project),
+#   request_timeout (seconds per request, 900 by default)
 # Keys for understanding profiles (tool = "understanding", understanding/evaluate.py):
 #   model, base_url, project, questions, maps, reading, file_chars, question, runs, seed,
 #   temperature, max_tokens, sampling

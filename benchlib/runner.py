@@ -8,7 +8,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import client, edits, gates, handoff, metrics
+from . import client, edits, gates, handoff, metrics, projecttools
 from .i18n import _
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -43,6 +43,36 @@ SYSTEM_BLOCKS = (
     "indentation included, and be long enough to appear only once. "
     "Change only what the instructions ask for. No explanations."
 )
+SYSTEM_FILES = (
+    "You are an experienced web developer working on an existing project. Nobody tells "
+    "you which files to change: find them yourself.\n"
+    "Answer only with your changes. For each file, write its path (relative to the "
+    "project root) on a line of its own, then one or more edit blocks, in this exact "
+    "format:\n\n"
+    "path/to/file.php\n"
+    "<<<<<<< SEARCH\n"
+    "existing lines, copied exactly from the file\n"
+    "=======\n"
+    "replacement lines\n"
+    ">>>>>>> REPLACE\n\n"
+    "To rewrite a whole file instead, write its path on a line of its own, then its "
+    "complete new content in a single code block.\n"
+    "Rules: the SEARCH part must reproduce the file character for character, "
+    "indentation included, and be long enough to appear only once. "
+    "Change only what the instructions ask for. No explanations."
+)
+# What a blind task shows of the project (run option --project-view): the list of its
+# files, every file in full, or nothing but search tools (benchlib/projecttools.py).
+PROJECT_VIEWS = ("tree", "full", "tools")
+MAX_TOOL_CALLS = 12          # per task, every attempt included
+TOOL_OUTPUTS_KEPT = 4        # the last outputs stay whole; older ones are shortened
+TOOL_OUTPUT_OLD = 1500       # characters kept of an older output
+SYSTEM_TOOLS = (
+    "\n\nBefore answering, explore the project with tools: at most {calls} calls for "
+    "the whole task.\n{help}\n\n"
+    "When you have seen enough, answer with your changes only, in the format above, "
+    "without any tool block."
+)
 
 
 @dataclass
@@ -54,6 +84,10 @@ class Fixture:
     ready: str | None = None
     setup: str = ""
     base: Path = ROOT      # the bench, or the folder of a private terrain
+    # Files shown to a blind task (mode "files"): extensions kept, and name fragments
+    # left out (libraries, minified files). Empty extensions: every file.
+    project_ext: list[str] = field(default_factory=list)
+    project_exclude: list[str] = field(default_factory=list)
 
     def is_ready(self) -> bool:
         return self.path.is_dir() and (self.ready is None or (self.path / self.ready).exists())
@@ -64,7 +98,7 @@ class Task:
     id: str
     family: str
     fixture: Fixture
-    mode: str              # whole | blocks
+    mode: str              # whole | blocks | files (blind: the model finds the files)
     target: str
     prompt: str
     context: list[str]
@@ -99,6 +133,8 @@ def load_fixture(name: str, root: Path = ROOT) -> Fixture:
         ready=cfg.get("ready"),
         setup=cfg.get("setup", ""),
         base=root,
+        project_ext=cfg.get("project_ext", []),
+        project_exclude=cfg.get("project_exclude", []),
     )
 
 
@@ -122,7 +158,7 @@ def load_tasks(family: str | None = None, task_id: str | None = None) -> list[Ta
         if key not in fixtures:
             fixtures[key] = load_fixture(cfg["fixture"], base)
         fx = fixtures[key]
-        if cfg["mode"] not in ("whole", "blocks"):
+        if cfg["mode"] not in ("whole", "blocks", "files"):
             raise ValueError(_("{path}: unknown mode {mode!r}").format(path=path, mode=cfg["mode"]))
         check = base / cfg["check"] if cfg.get("check") else None
         if check and not check.exists():
@@ -146,7 +182,7 @@ def apply_prerequisites(task: Task, sandbox: Path) -> None:
         target = sandbox / pre.target
         original = target.read_text() if target.exists() else None
         res = apply_answer(pre, sandbox, original,
-                           pre.solution.read_text())
+                           pre.solution.read_text(), {})
         if res.content is None:
             raise RuntimeError(_("{task}: prerequisite {prerequisite} cannot be applied ({error})").format(
                 task=task.id, prerequisite=pid, error=res.error))
@@ -189,7 +225,45 @@ def drop_sandbox(sandbox: Path) -> None:
     shutil.rmtree(sandbox.parent, ignore_errors=True)
 
 
-def build_prompt(task: Task, sandbox: Path) -> list[dict]:
+def project_files(fx: Fixture, sandbox: Path) -> list[str]:
+    """Files of the sandbox that a blind task shows, sorted, relative to its root."""
+    found = []
+    for d, dirs, names in os.walk(sandbox):
+        dirs[:] = sorted(x for x in dirs if x not in (".git", "var", *fx.link))
+        for name in names:
+            if fx.project_ext and not name.endswith(tuple(fx.project_ext)):
+                continue
+            if any(x in name for x in fx.project_exclude):
+                continue
+            found.append(os.path.relpath(os.path.join(d, name), sandbox))
+    return sorted(found)
+
+
+def build_files_prompt(task: Task, sandbox: Path, project: str) -> list[dict]:
+    """Blind task: the instructions and a view of the project, never the target. The
+    project comes first: from one task to the next only the instructions (and the
+    files changed by prerequisites) differ, so the server can reuse its cache."""
+    files = project_files(task.fixture, sandbox)
+    if project == "tools":
+        system = SYSTEM_FILES + SYSTEM_TOOLS.format(
+            calls=MAX_TOOL_CALLS,
+            help=projecttools.TOOLS_HELP.format(max_lines=projecttools.MAX_LINES_READ))
+        return [{"role": "system", "content": system},
+                {"role": "user", "content": f"Instructions:\n{task.prompt}"}]
+    if project == "full":
+        view = "\n\n".join(f"=== {rel} ===\n```\n{(sandbox / rel).read_text(errors='replace')}```"
+                            for rel in files)
+        view = f"The project's files, in full:\n\n{view}"
+    else:
+        view = ("The project's files (you cannot see their content):\n"
+                + "\n".join(files))
+    return [{"role": "system", "content": SYSTEM_FILES},
+            {"role": "user", "content": f"{view}\n\nInstructions:\n{task.prompt}"}]
+
+
+def build_prompt(task: Task, sandbox: Path, project: str = "tree") -> list[dict]:
+    if task.mode == "files":
+        return build_files_prompt(task, sandbox, project)
     parts = [f"Instructions:\n{task.prompt}"]
     for rel in task.context:
         parts.append(f"Existing file, read-only: `{rel}`\n```\n"
@@ -205,9 +279,33 @@ def build_prompt(task: Task, sandbox: Path) -> list[dict]:
             {"role": "user", "content": "\n\n".join(parts)}]
 
 
-def apply_answer(task: Task, sandbox: Path, original: str | None, answer: str) -> edits.EditResult:
-    """Apply the model's answer. It always starts again from the original file."""
+def apply_answer(task: Task, sandbox: Path, original: str | None, answer: str,
+                 touched: dict[str, str | None] | None = None) -> edits.EditResult:
+    """Apply the model's answer. It always starts again from the original file.
+
+    Files mode: `touched` keeps the original of every file changed by an earlier
+    answer of the same task (None: the file did not exist); they are put back first."""
     target = sandbox / task.target
+    if task.mode == "files":
+        touched = {} if touched is None else touched
+        for rel, old in touched.items():
+            if old is None:
+                (sandbox / rel).unlink(missing_ok=True)
+            else:
+                (sandbox / rel).write_text(old)
+
+        def read(rel: str) -> str | None:
+            f = sandbox / rel
+            return f.read_text(errors="replace") if f.is_file() else None
+
+        res = edits.apply_files(answer, read)
+        if res.content is not None:
+            for rel, content in res.files.items():
+                f = sandbox / rel
+                touched.setdefault(rel, read(rel))
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text(content)
+        return res
     if task.mode == "blocks":
         res = edits.apply_blocks(original or "", answer)
     else:
@@ -248,6 +346,13 @@ def variant(record: dict) -> str:
 
 
 def _restart(task: Task, original: str | None, edit: edits.EditResult, recall: bool) -> str:
+    if task.mode == "files":
+        text = ("Send all your changes again, each with its file path: they will be applied "
+                "to the original files, not to your previous version.")
+        if edit.not_found:
+            text = ("These SEARCH parts are not in their file (they start with):\n"
+                    + "\n".join(f"- \"{l}\"" for l in edit.not_found) + "\n\n" + text)
+        return text
     if task.mode != "blocks":
         return "Send the complete corrected file again."
     text = ("Send all the corrected blocks again: they will be applied to the original "
@@ -263,19 +368,65 @@ def _restart(task: Task, original: str | None, edit: edits.EditResult, recall: b
             f"this one:\n```\n{original or ''}```")
 
 
+class _Explorer:
+    """Tool phase of a blind task (--project-view tools): the model calls tools until it
+    answers; the calls are counted over the whole task."""
+
+    def __init__(self, task: Task, sandbox: Path, record: dict):
+        self.tools = projecttools.ProjectTools(sandbox, project_files(task.fixture, sandbox))
+        self.record = record
+        self.target = task.target
+        self.outputs: list[int] = []          # indices of the tool outputs in messages
+        record["tool_calls"] = []
+        record["read_target"] = False
+
+    def left(self) -> int:
+        return MAX_TOOL_CALLS - len(self.record["tool_calls"])
+
+    def call_of(self, text: str) -> projecttools.Call | None:
+        if edits.BLOCK_RE.search(text):
+            return None                       # edit blocks: this is the answer
+        return projecttools.parse_call(text)
+
+    def answer(self, messages: list[dict], text: str, call: projecttools.Call,
+               attempt: int) -> None:
+        if self.left() <= 0:
+            output = ("No tool calls left. Answer now with your changes only, in the "
+                      "format given at the start.")
+        else:
+            output = self.tools.run(call)
+            self.record["tool_calls"].append({"tool": call.name, "args": call.args,
+                                              "chars": len(output), "attempt": attempt})
+            if call.name == "read_file" and call.args and \
+                    edits.safe_path(call.args[0]) == self.target:
+                self.record["read_target"] = True
+            output += f"\n\n({self.left()} tool call(s) left)"
+        for i in self.outputs[:-(TOOL_OUTPUTS_KEPT - 1) or None]:
+            old = messages[i]["content"]
+            if len(old) > TOOL_OUTPUT_OLD and not old.endswith("[... older output shortened ...]"):
+                messages[i]["content"] = old[:TOOL_OUTPUT_OLD] + "\n[... older output shortened ...]"
+        messages += [{"role": "assistant", "content": text},
+                     {"role": "user", "content": output}]
+        self.outputs.append(len(messages) - 1)
+
+
 def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: int = 1,
              temperature: float = 0.15, max_tokens: int = 4096,
              received_text: client.Receiver | None = None, recall: bool = False,
-             with_handoff: bool = False) -> dict:
+             with_handoff: bool = False, project: str = "tree", timeout: int = 900) -> dict:
     """`received_text` (optional) receives the model's output as it streams (see
     client.chat), and ("call", "attempt n/N") before each call.
 
     `recall`: each retry of a blocks task gives the original file again.
-    `with_handoff`: see benchlib/handoff.py; same number of calls as a normal run."""
+    `with_handoff`: see benchlib/handoff.py; same number of calls as a normal run.
+    `project`: what a blind task (mode "files") shows of the project, see PROJECT_VIEWS.
+    `timeout`: seconds allowed per request (reading a whole project can take minutes)."""
     sandbox = make_task_sandbox(task)
     target = sandbox / task.target
     original = target.read_text() if target.exists() else None
-    messages = build_prompt(task, sandbox)
+    messages = build_prompt(task, sandbox, project)
+    touched: dict[str, str | None] = {}
+    explorer = None
     if with_handoff:
         messages[0]["content"] += handoff.SYSTEM_INSTRUCTION
     record: dict = {
@@ -285,11 +436,15 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
         "wall_s": 0.0, "prompt_tokens": 0, "completion_tokens": 0,
         "prefill_tps": [], "gen_tps": [],
     }
-    options = [name for name, active in (("recall", recall), ("handoff", with_handoff)) if active]
+    options = [name for name, active in (("recall", recall), ("handoff", with_handoff),
+                                         (f"project-{project}", task.mode == "files"))
+               if active]
     if options:
         record["variant"] = options
     patterns: list[str] = []
     request_made: str | None = None    # trigger, if the last message asked for the handoff
+    if task.mode == "files" and project == "tools":
+        explorer = _Explorer(task, sandbox, record)
     try:
         with metrics.Sampler() as sampler:
             for attempt in range(1, retries + 2):
@@ -297,15 +452,26 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                 if received_text is not None:
                     received_text("call", f"handoff requested ({attempt}/{retries + 1})" if request_made
                          else f"attempt {attempt}/{retries + 1}")
-                completion = client.chat(base_url, model, messages, temperature=temperature,
-                                   max_tokens=max_tokens, seed=seed, received_text=received_text)
-                record["wall_s"] += completion.wall_s
-                record["prompt_tokens"] += completion.prompt_tokens or 0
-                record["completion_tokens"] += completion.completion_tokens or 0
-                if completion.prefill_tps:
-                    record["prefill_tps"].append(completion.prefill_tps)
-                if completion.gen_tps:
-                    record["gen_tps"].append(completion.gen_tps)
+                no_call_left_said = False
+                while True:
+                    completion = client.chat(base_url, model, messages, temperature=temperature,
+                                       max_tokens=max_tokens, seed=seed, received_text=received_text,
+                                       timeout=timeout)
+                    record["wall_s"] += completion.wall_s
+                    record["prompt_tokens"] += completion.prompt_tokens or 0
+                    record["completion_tokens"] += completion.completion_tokens or 0
+                    if completion.prefill_tps:
+                        record["prefill_tps"].append(completion.prefill_tps)
+                    if completion.gen_tps:
+                        record["gen_tps"].append(completion.gen_tps)
+                    call = explorer.call_of(completion.text) if explorer and not completion.error else None
+                    if call is None or (explorer.left() <= 0 and no_call_left_said):
+                        break
+                    no_call_left_said = explorer.left() <= 0
+                    explorer.answer(messages, completion.text, call, attempt)
+                    if received_text is not None:
+                        received_text("call", f"attempt {attempt}/{retries + 1}, "
+                                              f"tool call {MAX_TOOL_CALLS - explorer.left()}/{MAX_TOOL_CALLS}")
                 if completion.error:
                     record["failure"] = "server"
                     record["attempt_log"].append({"error": completion.error, "pattern": "server",
@@ -330,13 +496,18 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                                                   "finish_reason": completion.finish_reason})
                     break
 
-                edit = apply_answer(task, sandbox, original, completion.text)
-                if attempt == 1 and task.mode == "blocks":
+                edit = apply_answer(task, sandbox, original, completion.text, touched)
+                if attempt == 1 and (task.mode == "blocks"
+                                     or (task.mode == "files" and edit.blocks)):
                     record["clean_edit"] = edit.clean
                 log: dict = {"edit_error": edit.error, "blocks": edit.blocks,
                              "exact": edit.exact, "fuzzy": edit.fuzzy, "gates": {},
                              "answer": completion.text, "reasoning": completion.reasoning,
                              "gate_output": {}}
+                if task.mode == "files":
+                    # Did the model find the file the task is about?
+                    log["files"] = sorted(edit.files)
+                    record["found_target"] = record.get("found_target", False) or task.target in edit.files
                 if edit.content is None and completion.finish_reason == "length":
                     # Token budget used up (often by reasoning): retrying would hit the
                     # same limit.
@@ -405,10 +576,12 @@ def selftest_task(task: Task) -> tuple[bool, str]:
         before = gates.run_gates(task.gates, sandbox, subst_for(task))
         if gates.all_pass(before):
             return False, _("the untouched terrain already passes the checks")
-        edit = apply_answer(task, sandbox, original, solution.read_text())
+        edit = apply_answer(task, sandbox, original, solution.read_text(), {})
         if edit.content is None:
             return False, _("solution cannot be applied: {error}").format(error=edit.error)
-        if task.mode == "blocks" and not edit.clean:
+        if task.mode == "files" and task.target not in edit.files:
+            return False, _("the solution does not change the target {target}").format(target=task.target)
+        if (task.mode == "blocks" or (task.mode == "files" and edit.blocks)) and not edit.clean:
             return False, _("the solution's blocks do not apply verbatim")
         after = gates.run_gates(task.gates, sandbox, subst_for(task))
         if not gates.all_pass(after):

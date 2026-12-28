@@ -84,6 +84,24 @@ Variables utilisables dans les commandes : `{target}`, `{check}`, `{terrain}` (l
 terrain, pour ses propres scripts), `{bench}` (le banc, pour ses aides communes de
 `checks/`).
 
+**Tâches aveugles** (`mode = "files"`) : on ne dit pas au modèle quel fichier changer. La
+consigne décrit le problème comme un rapport de bug (l'URL, ce que voit l'utilisateur, les
+contraintes), sans nom de fichier ni de fonction ; `target` reste le fichier que vise le
+contrôle, mais il n'est pas montré. Le modèle répond avec une ligne de chemin avant chaque
+groupe de blocs SEARCH/REPLACE, ou avant un fichier entier dans un bloc de code, et peut
+modifier plusieurs fichiers ; la solution de référence suit le même format. Ce que le modèle
+voit du projet est une option du run, `--project-view` :
+
+- `tree` : la liste des fichiers du projet, sans leur contenu (le plancher) ;
+- `full` : tous les fichiers en entier, avant la consigne (il faut un long contexte) ;
+- `tools` : rien, mais des outils de recherche (list_files, search_code, read_file,
+  find_symbol, callers ; `benchlib/projecttools.py`), 12 appels au plus par tâche.
+
+Les fichiers montrés se choisissent dans `fixture.toml`, au-dessus de ses tables
+`[[gates]]` : `project_ext = [".php", ".js"]` et `project_exclude = [".min.", "jquery"]`. Les
+résultats relèvent les fichiers modifiés et `found_target` ; avec les outils, aussi les
+appels et `read_target`.
+
 ## 5. Questions de compréhension (facultatif)
 
 `understanding/questions-monprojet.toml` : des questions comme « où vérifie-t-on le mot de passe

@@ -189,7 +189,7 @@ en cours (F12).*
 
 ## Ajouter une tâche
 
-1. `tasks/<famille>/<id>.toml` : terrain, mode (`whole` ou `blocks`), fichier
+1. `tasks/<famille>/<id>.toml` : terrain, mode (`whole`, `blocks`, ou `files` pour une tâche aveugle : voir docs/terrain.fr.md), fichier
    cible, fichiers de contexte, consigne, gates. En mode `whole`, le contenu actuel
    de la cible n'est pas montré au modèle : pour réécrire un fichier existant,
    l'ajouter aussi à `context`.

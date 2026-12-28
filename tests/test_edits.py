@@ -83,3 +83,46 @@ class ApplyBlocks(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def block(search: str, replace: str) -> str:
+    return f"<<<<<<< SEARCH\n{search}=======\n{replace}>>>>>>> REPLACE\n"
+
+
+class ApplyFiles(unittest.TestCase):
+    FILES = {"a.php": "one\ntwo\nthree\n", "lib/b.php": "x\n"}
+
+    def apply(self, text: str) -> edits.EditResult:
+        return edits.apply_files(text, self.FILES.get)
+
+    def test_blocks_and_whole_file_in_several_files(self):
+        res = self.apply("Changes:\n\n**a.php**\n```php\n" + block("two\n", "TWO\n")
+                         + "```\n\n`lib/b.php`\n```\ny\n```\n")
+        self.assertIsNone(res.error)
+        self.assertEqual(res.files, {"a.php": "one\nTWO\nthree\n", "lib/b.php": "y\n"})
+        self.assertTrue(res.clean)
+
+    def test_two_parts_on_one_file_apply_in_order(self):
+        res = self.apply("a.php\n" + block("one\n", "1\n") + "\nFile: a.php\n" + block("1\n", "first\n"))
+        self.assertEqual(res.files["a.php"], "first\ntwo\nthree\n")
+
+    def test_path_lines_inside_blocks_or_fences_are_content(self):
+        res = self.apply("a.php\n" + block("two\n", "lib/b.php\n"))
+        self.assertEqual(res.files, {"a.php": "one\nlib/b.php\nthree\n"})
+
+    def test_blocks_without_path_are_an_error(self):
+        self.assertIn("without a file path", self.apply(block("two\n", "2\n")).error)
+
+    def test_blocks_on_a_missing_file_are_an_error(self):
+        self.assertIn("file not found", self.apply("c.php\n" + block("a\n", "b\n")).error)
+
+    def test_new_file_in_full_is_allowed(self):
+        self.assertEqual(self.apply("new/c.php\n```\n<?php\n```\n").files, {"new/c.php": "<?php\n"})
+
+    def test_path_outside_the_project_is_refused(self):
+        self.assertIn("outside", self.apply("../x.php\n```\nx\n```\n").error)
+
+    def test_block_not_found_names_the_file(self):
+        res = self.apply("a.php\n" + block("four\n", "4\n"))
+        self.assertIsNone(res.content)
+        self.assertEqual(res.not_found, ["a.php: four"])

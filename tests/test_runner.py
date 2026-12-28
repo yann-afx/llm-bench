@@ -1,6 +1,7 @@
 """The generate → check → retry loop of one task, against a fake OpenAI server
 (benchlib/runner.py). Uses the real public tasks and their real checks: needs php
 and node, like the bench itself."""
+import dataclasses
 import json
 import shutil
 import threading
@@ -120,6 +121,70 @@ class RunTask(unittest.TestCase):
         self.assertTrue(record["passed"])
         self.assertIsNone(record["clean_edit"])
         self.assertEqual(server.requests[0]["messages"][0]["content"], runner.SYSTEM_WHOLE)
+
+
+def blind(task_id: str) -> runner.Task:
+    """A public task turned into a blind one (mode files)."""
+    return dataclasses.replace(task(task_id), mode="files")
+
+
+@unittest.skipUnless(shutil.which("php") and shutil.which("node"), "php and node are needed")
+class RunBlindTask(unittest.TestCase):
+    def setUp(self):
+        self.stream = getattr(client, STREAM_FLAG)
+        setattr(client, STREAM_FLAG, False)
+        self.t = blind("legacy-total")
+        self.answer = f"{self.t.target}\n{solution('legacy-total')}"
+
+    def tearDown(self):
+        setattr(client, STREAM_FLAG, self.stream)
+
+    def run_with(self, answers: list[str], project: str) -> tuple[dict, FakeServer]:
+        server = FakeServer(answers)
+        try:
+            record = runner.run_task(self.t, "fake-model", server.url, retries=1, project=project)
+        finally:
+            server.close()
+        return record, server
+
+    def test_tree_view_hides_the_target_content(self):
+        record, server = self.run_with([self.answer], "tree")
+        self.assertTrue(record["passed"])
+        self.assertTrue(record["found_target"])
+        self.assertIn("project-tree", record["variant"])
+        system, user = server.requests[0]["messages"]
+        self.assertEqual(system["content"], runner.SYSTEM_FILES)
+        self.assertIn(self.t.target, user["content"])
+        self.assertNotIn("File to change:", user["content"])
+
+    def test_answer_without_path_is_a_format_failure(self):
+        record, _ = self.run_with([solution("legacy-total"), self.answer], "tree")
+        self.assertEqual([l["pattern"] for l in record["attempt_log"]], ["format", "passed"])
+
+    def test_tools_then_answer(self):
+        call = f"Let me look.\n```tool\nread_file {self.t.target}\n```"
+        record, server = self.run_with([call, self.answer], "tools")
+        self.assertTrue(record["passed"])
+        self.assertEqual(record["attempts"], 1)
+        self.assertEqual([c["tool"] for c in record["tool_calls"]], ["read_file"])
+        self.assertTrue(record["read_target"])
+        output = server.requests[1]["messages"][-1]["content"]
+        self.assertIn(f"{self.t.target}, lines 1-", output)
+        self.assertIn(f"({runner.MAX_TOOL_CALLS - 1} tool call(s) left)", output)
+        self.assertNotIn(self.t.target, server.requests[0]["messages"][1]["content"])
+
+    def test_tool_budget_is_enforced(self):
+        call = "```tool\nlist_files\n```"
+        old = runner.MAX_TOOL_CALLS
+        runner.MAX_TOOL_CALLS = 1
+        try:
+            record, server = self.run_with([call, call, call, self.answer], "tools")
+        finally:
+            runner.MAX_TOOL_CALLS = old
+        self.assertEqual(len(record["tool_calls"]), 1)
+        self.assertIn("No tool calls left", server.requests[2]["messages"][-1]["content"])
+        # The third call is taken as the answer: unusable, then the retry passes.
+        self.assertEqual([l["pattern"] for l in record["attempt_log"]], ["format", "passed"])
 
 
 class Pattern(unittest.TestCase):

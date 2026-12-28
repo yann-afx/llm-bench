@@ -485,5 +485,9 @@
  "family {f}": "famille {f}",
  "Set aside automatically: {n}": "Écartés automatiquement : {n}",
  "Sources not read": "Sources non lues",
- "only the items followed, not the discovery sections": "seulement les éléments suivis, sans les sections de découverte"
+ "only the items followed, not the discovery sections": "seulement les éléments suivis, sans les sections de découverte",
+ "Blind task: the model must find the files; checked file: {target}": "Tâche aveugle : le modèle doit trouver les fichiers ; fichier contrôlé : {target}",
+ "the solution does not change the target {target}": "la solution ne modifie pas la cible {target}",
+ "blind tasks (mode files): tree = the list of the project's files, full = every file in full, tools = search tools only": "tâches aveugles (mode files) : tree = la liste des fichiers du projet, full = tous les fichiers en entier, tools = des outils de recherche seulement",
+ "seconds allowed per request to the model": "secondes accordées à chaque requête au modèle"
 }

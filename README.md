@@ -182,7 +182,7 @@ a band under the list (F10: full screen), and the description of the current run
 
 ## Adding a task
 
-1. `tasks/<family>/<id>.toml`: terrain, mode (`whole` or `blocks`), target file, context
+1. `tasks/<family>/<id>.toml`: terrain, mode (`whole`, `blocks`, or `files` for a blind task: see docs/terrain.md), target file, context
    files, instructions, gates. In `whole` mode, the current content of the target is not
    shown to the model: to rewrite an existing file, add it to `context` too.
 2. `checks/<id>.php` or `.mjs`: the hidden check, run with the sandbox as the working

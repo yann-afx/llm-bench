@@ -132,7 +132,8 @@ def cmd_run(args) -> int:
             rec = runner.run_task(task, args.model, args.base_url, retries=args.retries,
                                   seed=args.seed + run, temperature=args.temperature,
                                   max_tokens=args.max_tokens, received_text=prog.receiver,
-                                  recall=args.recall, with_handoff=args.handoff)
+                                  recall=args.recall, with_handoff=args.handoff,
+                                  project=args.project_view, timeout=args.request_timeout)
             rec["run"] = run
             rec["record"] = hardware
             if args.sampling:
@@ -404,6 +405,11 @@ def main() -> int:
                    help=_("each retry of a blocks task gives the original file again"))
     p.add_argument("--handoff", action="store_true",
                    help=_("a stuck model writes a handoff (see benchlib/handoff.py)"))
+    p.add_argument("--project-view", choices=runner.PROJECT_VIEWS, default="tree",
+                   help=_("blind tasks (mode files): tree = the list of the project's files, "
+                          "full = every file in full, tools = search tools only"))
+    p.add_argument("--request-timeout", type=int, default=900, metavar="S",
+                   help=_("seconds allowed per request to the model"))
     p.add_argument("--resume", metavar="RESULTS",
                    help=_("continue this results file (interrupted or paused run): "
                           "tasks already recorded are skipped"))
