@@ -317,6 +317,16 @@ class RunBlindTask(unittest.TestCase):
         self.assertNotIn("tools", server.requests[0])
 
 
+    def test_an_unreadable_answer_is_asked_again_with_native_tools(self):
+        bad = client.Completion(error="ValueError: server error: output that does not match the expected format")
+        good = client.Completion(text=self.answer, finish_reason="stop")
+        for native, passed, resent in ((True, True, 2), (False, False, 0)):
+            with mock.patch.object(client, "chat", side_effect=[bad, bad, good]) as chat:
+                record = runner.run_task(self.t, "m", "", project="tools", native_tools=native)
+            self.assertEqual((record["passed"], record.get("resent", 0)), (passed, resent))
+            self.assertEqual(len({c.kwargs["seed"] for c in chat.call_args_list}), resent + 1)
+
+
 class NativeCallsInAStream(unittest.TestCase):
     def test_pieces_are_put_together(self):
         def chunk(**delta):

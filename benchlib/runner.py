@@ -80,6 +80,11 @@ SYSTEM_TOOLS = (
     "without any tool block."
 )
 
+# With --native-tools, llama.cpp answers with this error when it cannot read what the model
+# wrote. An agent would send the request again: so does the bench, with another seed.
+UNREADABLE = "does not match the expected"
+MAX_RESENT = 2               # per task
+
 # With --native-tools the server describes the tools to the model.
 SYSTEM_NATIVE_TOOLS = (
     "\n\nBefore answering, explore the project with the tools you are given: at most {calls} "
@@ -587,8 +592,8 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                 no_call_left_said = False
                 while True:
                     completion = client.chat(base_url, model, messages, temperature=temperature,
-                                       max_tokens=max_tokens, seed=seed, received_text=received_text,
-                                       timeout=timeout, extra=tools_sent)
+                                       max_tokens=max_tokens, seed=seed + 1000 * record.get("resent", 0),
+                                       received_text=received_text, timeout=timeout, extra=tools_sent)
                     record["wall_s"] += completion.wall_s
                     record["prompt_tokens"] += completion.prompt_tokens or 0
                     record["completion_tokens"] += completion.completion_tokens or 0
@@ -596,6 +601,10 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                         record["prefill_tps"].append(completion.prefill_tps)
                     if completion.gen_tps:
                         record["gen_tps"].append(completion.gen_tps)
+                    if native_tools and UNREADABLE in (completion.error or "") \
+                            and record.get("resent", 0) < MAX_RESENT:
+                        record["resent"] = record.get("resent", 0) + 1
+                        continue
                     if native_tools and completion.tool_calls and not (
                             explorer.left() <= 0 and no_call_left_said):
                         no_call_left_said = explorer.left() <= 0
