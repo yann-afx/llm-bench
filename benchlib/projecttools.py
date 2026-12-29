@@ -66,6 +66,10 @@ NAME_AS_TAG_RE = re.compile(r"\A<(list_files|search_code|read_file|find_symbol|c
 NAMED_PARAM_RE = re.compile(r"([A-Za-z_]\w*)>(.*)", re.DOTALL)
 # <tool_call>tool NEWLINE search_code "x" . NEWLINE </tool>: the text call in native tags
 TEXT_IN_NATIVE_RE = re.compile(r"\A(?:tool)?>?\s*((?:list_files|search_code|read_file|find_symbol|callers|read_card)\b[^\n<]*)")
+# <parameter=tool> NEWLINE read_file a.php: the text call as the value of a parameter
+TEXT_IN_PARAM_RE = re.compile(r"<parameter=tool>\s*((?:list_files|search_code|read_file|find_symbol|callers|read_card)\b[^\n<]*)")
+# <parameter=a.php 275 295: a file and its lines in one parameter
+FILE_AND_LINES_RE = re.compile(r"(\S+)\s+(\d+)>?(?:\s+(\d+))?")
 # Native parameter names accepted for each positional argument.
 NATIVE_SLOTS = {
     "list_files": [("dir", "path", "directory")],
@@ -115,6 +119,8 @@ def _native_args(name: str, body: str) -> list[str]:
             unnamed += [v.strip() for v in m.groups() if v and v.strip()]
         elif m := QUOTED_RE.fullmatch(value):
             unnamed += [v for v in m.group(2, 3) if v]
+        elif name == "read_file" and (m := FILE_AND_LINES_RE.fullmatch(value)):
+            unnamed += [v for v in m.groups() if v]
         elif value:
             unnamed.append(value[1:] if value[0] in "\"'" else value)   # quote never closed
     args = []
@@ -134,6 +140,8 @@ def parse_call(text: str) -> Call | None:
     native = NATIVE_CALL_RE.findall(text)
     if native and not edits.BLOCK_RE.search(text):
         body = native[-1]
+        if m := TEXT_IN_PARAM_RE.search(body):
+            return _text_call(m.group(1))
         if func := NATIVE_FUNC_RE.search(body):
             if (m := TEXT_IN_FUNC_RE.search(body)) and (inline := m.group(1) or m.group(2)):
                 call = _text_call(f"{func.group(1)} {inline}")
