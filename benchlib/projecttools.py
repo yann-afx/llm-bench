@@ -220,6 +220,10 @@ class ProjectTools:
         self.files = files                  # relative paths shown to the model
         self._symbols: list[tuple[str, int, str, str]] | None = None
 
+    def files_changed(self, files: list[str]) -> None:
+        """The project moved: forget what was read of it."""
+        self.files, self._symbols = files, None
+
     # --- helpers ---------------------------------------------------------------------
 
     def _text(self, rel: str) -> str:

@@ -101,6 +101,10 @@ option, `--project-view`:
   the form it was trained on: use it to compare models, since some never write the bench's
   text form.
 
+Two more options bring corrections closer to a developer's work: `--analysis` asks for a few
+sentences (what is wrong, what will change) before the changes, and `--cumulative` keeps the
+changes of a failed attempt, so that the next one builds on them.
+
 The files shown are chosen in `fixture.toml`, above its `[[gates]]` tables:
 `project_ext = [".php", ".js"]` and `project_exclude = [".min.", "jquery"]`. The results
 record the files changed and `found_target`; with tools, also the calls and `read_target`.

@@ -93,6 +93,20 @@ SYSTEM_NATIVE_TOOLS = (
     "without calling a tool."
 )
 
+# With --analysis, a blind task asks for a few sentences before the changes: a model that runs
+# without reasoning has no other place to think.
+ANALYSIS = (
+    ("Answer only with your changes. For each file,",
+     "Answer with a short analysis, then your changes. The analysis: 2 to 5 sentences, without "
+     "code, on what is wrong and what you will change. The changes: for each file,"),
+    ("Change only what the instructions ask for. No explanations.",
+     "Change only what the instructions ask for. No other explanations."),
+    ("answer with your changes only, in the format above,",
+     "answer with your analysis, then your changes, in the format above,"),
+)
+ANALYSIS_RETRY = ("Start with a short analysis, without code: why this attempt failed, and what you "
+                  "will change.")
+
 # Knowledge base (--project-base): what the prompt always gives; the model reads the rest
 # with read_card. The whole base would not leave room for the tools in 32k.
 BASE_TOPICS = ("architecture",)
@@ -326,6 +340,12 @@ def build_prompt(task: Task, sandbox: Path, project: str = "tree",
             {"role": "user", "content": "\n\n".join(parts)}]
 
 
+def with_analysis(system: str) -> str:
+    for old, new in ANALYSIS:
+        system = system.replace(old, new)
+    return system
+
+
 def put_back(sandbox: Path, touched: dict[str, str | None]) -> None:
     """Give the files changed by an earlier answer their original content again."""
     for rel, old in touched.items():
@@ -336,15 +356,18 @@ def put_back(sandbox: Path, touched: dict[str, str | None]) -> None:
 
 
 def apply_answer(task: Task, sandbox: Path, original: str | None, answer: str,
-                 touched: dict[str, str | None] | None = None) -> edits.EditResult:
-    """Apply the model's answer. It always starts again from the original file.
+                 touched: dict[str, str | None] | None = None,
+                 cumulative: bool = False) -> edits.EditResult:
+    """Apply the model's answer. It always starts again from the original file, except in
+    files mode with `cumulative`: it then applies to the files as the last answer left them.
 
     Files mode: `touched` keeps the original of every file changed by an earlier
     answer of the same task (None: the file did not exist); they are put back first."""
     target = sandbox / task.target
     if task.mode == "files":
         touched = {} if touched is None else touched
-        put_back(sandbox, touched)
+        if not cumulative:
+            put_back(sandbox, touched)
 
         def read(rel: str) -> str | None:
             f = sandbox / rel
@@ -397,7 +420,18 @@ def variant(record: dict) -> str:
     return record["model"] + "".join(f" +{v}" for v in record.get("variant", []))
 
 
-def _restart(task: Task, original: str | None, edit: edits.EditResult, recall: bool) -> str:
+def _restart(task: Task, original: str | None, edit: edits.EditResult, recall: bool,
+             cumulative: bool = False) -> str:
+    if task.mode == "files" and cumulative:
+        if edit.content is not None:
+            return ("Your changes are kept: the files are now as you left them. Send only the further "
+                    "changes that are needed, as edits of the current files.")
+        text = ("None of the changes of this answer were applied: the files are as they were before "
+                "it. Send them again, corrected.")
+        if edit.not_found:
+            text = ("These SEARCH parts are not in the current file (they start with):\n"
+                    + "\n".join(f"- \"{l}\"" for l in edit.not_found) + "\n\n" + text)
+        return text
     if task.mode == "files":
         text = ("Send all your changes again, each with its file path: they will be applied "
                 "to the original files, not to your previous version.")
@@ -420,15 +454,16 @@ def _restart(task: Task, original: str | None, edit: edits.EditResult, recall: b
             f"this one:\n```\n{original or ''}```")
 
 
-def _changes(edit: edits.EditResult, answer: str) -> object:
+def _changes(edit: edits.EditResult, answer: str, cumulative: bool = False) -> object:
     """What an answer changes, to recognise the same answer sent twice: the resulting files,
-    or the edit blocks (failing that, the text) of an answer that could not be applied."""
-    if edit.content is not None:
+    or the edit blocks (failing that, the text) of an answer that could not be applied, or
+    that applies to files that move from one attempt to the next (`cumulative`)."""
+    if edit.content is not None and not cumulative:
         return edit.content, edit.files
     return edits.BLOCK_RE.findall(answer) or answer.strip()
 
 
-def _retry_help(same_as: int | None, explorer: "_Explorer | None") -> str:
+def _retry_help(same_as: int | None, explorer: "_Explorer | None", cumulative: bool = False) -> str:
     """Added to the feedback of a failed attempt with --retry-help."""
     parts = []
     if same_as:
@@ -438,8 +473,9 @@ def _retry_help(same_as: int | None, explorer: "_Explorer | None") -> str:
     if explorer:
         explorer.grant(RETRY_CALLS)
         parts.append(f"You have {explorer.left()} tool call(s) for this correction. Before "
-                     "answering, use them to check in the code what your changes rely on. The tools "
-                     "show the original files, without your changes.")
+                     "answering, use them to check in the code what your changes rely on. The tools show "
+                     + ("the files with your changes applied." if cumulative
+                        else "the original files, without your changes."))
     return "\n\n".join(parts)
 
 
@@ -448,6 +484,7 @@ class _Explorer:
     answers; the calls are counted over the whole task."""
 
     base_chars = 0         # size of the knowledge base in the prompt
+    analysis = False       # an analysis is expected before the changes (--analysis)
     extra = 0              # calls granted to corrections, beyond MAX_TOOL_CALLS
 
     def __init__(self, task: Task, sandbox: Path, record: dict, base: dict | None = None):
@@ -478,8 +515,8 @@ class _Explorer:
     def _output(self, call: projecttools.Call, attempt: int) -> str:
         """Run a call and record it, or say that none is left."""
         if self.left() <= 0:
-            output = ("No tool calls left. Answer now with your changes only, in the "
-                      "format given at the start.")
+            output = "No tool calls left. Answer now{}, in the format given at the start.".format(
+                "" if self.analysis else " with your changes only")
         else:
             output = self.tools.run(call)
             self.record["tool_calls"].append({"tool": call.name, "args": call.args,
@@ -533,7 +570,8 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
              received_text: client.Receiver | None = None, recall: bool = False,
              with_handoff: bool = False, project: str = "tree", timeout: int = 900,
              base: dict | None = None, retry_help: bool = False,
-             retry_facts: bool = False, native_tools: bool = False) -> dict:
+             retry_facts: bool = False, native_tools: bool = False,
+             analysis: bool = False, cumulative: bool = False) -> dict:
     """`received_text` (optional) receives the model's output as it streams (see
     client.chat), and ("call", "attempt n/N") before each call.
 
@@ -547,12 +585,18 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
     (benchlib/facts.py).
     `native_tools`: with "tools", the tools are declared to the server and the model calls
     them in its own form, instead of the bench's text form.
+    `analysis`: a blind task asks for a short analysis before the changes (see ANALYSIS).
+    `cumulative`: in a blind task each correction starts from the files as the previous
+    attempt left them, as a developer works, instead of the original files.
     `timeout`: seconds allowed per request (reading a whole project can take minutes)."""
     sandbox = make_task_sandbox(task)
     target = sandbox / task.target
     original = target.read_text() if target.exists() else None
     native_tools = native_tools and task.mode == "files" and project == "tools"
+    analysis, cumulative = (on and task.mode == "files" for on in (analysis, cumulative))
     messages = build_prompt(task, sandbox, project, base, native_tools)
+    if analysis:
+        messages[0]["content"] = with_analysis(messages[0]["content"])
     tools_sent = {"tools": projecttools.native_specs(list(base["topics"]) if base else None)} \
         if native_tools else None
     touched: dict[str, str | None] = {}
@@ -572,7 +616,8 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                                          (f"project-{project}", task.mode == "files"),
                                          ("project-base", task.mode == "files" and bool(base)),
                                          ("retry-help", retry_help), ("retry-facts", retry_facts),
-                                         ("native-tools", native_tools))
+                                         ("native-tools", native_tools), ("analysis", analysis),
+                                         ("cumulative", cumulative))
                if active]
     if options:
         record["variant"] = options
@@ -582,6 +627,7 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
     request_made: str | None = None    # trigger, if the last message asked for the handoff
     if task.mode == "files" and project == "tools":
         explorer = _Explorer(task, sandbox, record, base)
+        explorer.analysis = analysis
     try:
         with metrics.Sampler() as sampler:
             for attempt in range(1, retries + 2):
@@ -591,9 +637,14 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                          else f"attempt {attempt}/{retries + 1}")
                 no_call_left_said = False
                 while True:
+                    extra = tools_sent
+                    if native_tools and no_call_left_said:
+                        # It asked for a tool with no call left: now it may only answer. Some
+                        # models would otherwise ask again and send an empty answer.
+                        extra = {**tools_sent, "tool_choice": "none"}
                     completion = client.chat(base_url, model, messages, temperature=temperature,
                                        max_tokens=max_tokens, seed=seed + 1000 * record.get("resent", 0),
-                                       received_text=received_text, timeout=timeout, extra=tools_sent)
+                                       received_text=received_text, timeout=timeout, extra=extra)
                     record["wall_s"] += completion.wall_s
                     record["prompt_tokens"] += completion.prompt_tokens or 0
                     record["completion_tokens"] += completion.completion_tokens or 0
@@ -642,7 +693,7 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                                                   "finish_reason": completion.finish_reason})
                     break
 
-                edit = apply_answer(task, sandbox, original, completion.text, touched)
+                edit = apply_answer(task, sandbox, original, completion.text, touched, cumulative)
                 if attempt == 1 and (task.mode == "blocks"
                                      or (task.mode == "files" and edit.blocks)):
                     record["clean_edit"] = edit.clean
@@ -650,7 +701,7 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                              "exact": edit.exact, "fuzzy": edit.fuzzy, "gates": {},
                              "answer": completion.text, "reasoning": completion.reasoning,
                              "gate_output": {}}
-                changes = _changes(edit, completion.text)
+                changes = _changes(edit, completion.text, cumulative)
                 same_as = sent.index(changes) + 1 if changes in sent else None
                 sent.append(changes)
                 if same_as:
@@ -695,12 +746,15 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                     errors = gates.php_errors("\n".join(r.output for r in results if r.status == "fail"))
                     if errors:
                         log["php_errors"] = errors
-                # The next answer applies to the original files: the tools must show those.
+                # The tools must show the files the next answer applies to.
                 found: list[str] = []
                 if retry_facts:
                     found = facts.excerpts(errors, lambda rel: (sandbox / rel).read_text(errors="replace")
                                            if (sandbox / rel).is_file() else None)
-                put_back(sandbox, touched)
+                if not cumulative:
+                    put_back(sandbox, touched)
+                elif explorer:
+                    explorer.tools.files_changed(project_files(task.fixture, sandbox))
                 if retry_facts:
                     tools = explorer.tools if explorer else projecttools.ProjectTools(
                         sandbox, project_files(task.fixture, sandbox))
@@ -721,9 +775,11 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                                      {"role": "user",
                                       "content": f"{feedback}\n\n{handoff.request(request_made)}"}]
                         continue
-                suffix = _restart(task, original, edit, recall)
-                if retry_help and (more := _retry_help(same_as, explorer)):
+                suffix = _restart(task, original, edit, recall, cumulative)
+                if retry_help and (more := _retry_help(same_as, explorer, cumulative)):
                     suffix = f"{more}\n\n{suffix}"
+                if analysis:
+                    suffix += f"\n\n{ANALYSIS_RETRY}"
                 messages += [{"role": "assistant", "content": completion.text},
                              {"role": "user", "content": f"{feedback}\n\n{suffix}"}]
         record["peak_vram_mb"] = sampler.peak_vram_mb

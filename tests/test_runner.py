@@ -311,11 +311,47 @@ class RunBlindTask(unittest.TestCase):
         self.assertEqual(second["messages"][2]["reasoning_content"], "Look first.")
         self.assertIn(f"{self.t.target}, lines 1-", second["messages"][3]["content"])
         self.assertIn("No tool calls left", third["messages"][-1]["content"])
+        # Once a call has been refused, the server is told to let the model answer only.
+        self.assertEqual([r.get("tool_choice") for r in server.requests], [None, None, "none"])
 
         # Without the option nothing is declared to the server.
         _, server = self.run_with([self.answer], "tools")
         self.assertNotIn("tools", server.requests[0])
 
+
+    def test_analysis_is_asked_for_and_does_not_break_the_answer(self):
+        text = f"The total ignores quantities. I will fix it.\n\n{self.answer}"
+        for native in (False, True):
+            record, server = self.run_with(["No idea.", text], "tools", analysis=True, native_tools=native)
+            self.assertTrue(record["passed"])
+            self.assertIn("analysis", record["variant"])
+            system = server.requests[0]["messages"][0]["content"]
+            self.assertIn("Answer with a short analysis, then your changes.", system)
+            self.assertIn("answer with your analysis, then your changes", system)
+            for gone in ("changes only", "only with your changes", "No explanations"):
+                self.assertNotIn(gone, system)
+            self.assertIn(runner.ANALYSIS_RETRY, server.requests[1]["messages"][-1]["content"])
+
+    def test_cumulative_corrections_build_on_the_last_attempt(self):
+        def edit(old, new):
+            return f"{self.t.target}\n<<<<<<< SEARCH\n{old}\n=======\n{new}\n>>>>>>> REPLACE"
+        first, last = "            $total += $line->unit_price;", "        return $total;"
+        half = edit(first, "            $total += $line->quantity * $line->unit_price;")
+        rest = edit(last, "        return (int) round($total * (100 - $this->discount_percent) / 100);")
+        read = f"```tool\nread_file {self.t.target}\n```"
+        record, server = self.run_with([half, half, read, rest], "tools", cumulative=True, retry_help=True,
+                                       retries=2)
+        self.assertEqual([l["pattern"] for l in record["attempt_log"]][1:], ["format", "passed"])
+        self.assertEqual(record["attempt_log"][1]["same_as"], 1)
+        kept, refused = (server.requests[i]["messages"][-1]["content"] for i in (1, 2))
+        self.assertIn("Your changes are kept", kept)
+        self.assertIn("with your changes applied", kept)
+        self.assertIn("None of the changes of this answer were applied", refused)
+        self.assertIn("$line->quantity * $line->unit_price", server.requests[3]["messages"][-1]["content"])
+
+        # By default the second half alone is not enough: it applies to the original file.
+        record, _ = self.run_with([half, rest], "tools")
+        self.assertFalse(record["passed"])
 
     def test_an_unreadable_answer_is_asked_again_with_native_tools(self):
         bad = client.Completion(error="ValueError: server error: output that does not match the expected format")

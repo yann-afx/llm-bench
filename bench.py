@@ -143,7 +143,8 @@ def cmd_run(args) -> int:
                                   recall=args.recall, with_handoff=args.handoff,
                                   project=args.project_view, timeout=args.request_timeout,
                                   base=base, retry_help=args.retry_help,
-                                  retry_facts=args.retry_facts, native_tools=args.native_tools)
+                                  retry_facts=args.retry_facts, native_tools=args.native_tools,
+                                  analysis=args.analysis, cumulative=args.cumulative)
             rec["run"] = run
             rec["record"] = hardware
             if args.sampling:
@@ -430,6 +431,11 @@ def main() -> int:
     p.add_argument("--native-tools", action="store_true",
                    help=_("with --project-view tools: declares the tools to the server, so that each "
                           "model calls them in its own form"))
+    p.add_argument("--analysis", action="store_true",
+                   help=_("blind tasks: the model writes a short analysis before its changes"))
+    p.add_argument("--cumulative", action="store_true",
+                   help=_("blind tasks: each correction starts from the files as the previous attempt "
+                          "left them"))
     p.add_argument("--request-timeout", type=int, default=900, metavar="S",
                    help=_("seconds allowed per request to the model"))
     p.add_argument("--resume", metavar="RESULTS",

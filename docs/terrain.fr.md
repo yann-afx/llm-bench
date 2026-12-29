@@ -109,6 +109,10 @@ voit du projet est une option du run, `--project-view` :
   dans le format appris à l'entraînement : à employer pour comparer des modèles, car certains
   n'écrivent jamais la forme texte du banc.
 
+Deux autres options rapprochent les corrections du travail d'un développeur : `--analysis`
+demande quelques phrases (ce qui ne va pas, ce qui va changer) avant les modifications, et
+`--cumulative` garde les modifications d'un essai raté, pour que le suivant parte de là.
+
 Les fichiers montrés se choisissent dans `fixture.toml`, au-dessus de ses tables
 `[[gates]]` : `project_ext = [".php", ".js"]` et `project_exclude = [".min.", "jquery"]`. Les
 résultats relèvent les fichiers modifiés et `found_target` ; avec les outils, aussi les
