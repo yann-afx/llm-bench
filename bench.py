@@ -143,7 +143,7 @@ def cmd_run(args) -> int:
                                   recall=args.recall, with_handoff=args.handoff,
                                   project=args.project_view, timeout=args.request_timeout,
                                   base=base, retry_help=args.retry_help,
-                                  retry_facts=args.retry_facts)
+                                  retry_facts=args.retry_facts, native_tools=args.native_tools)
             rec["run"] = run
             rec["record"] = hardware
             if args.sampling:
@@ -427,6 +427,9 @@ def main() -> int:
     p.add_argument("--retry-facts", action="store_true",
                    help=_("corrections: adds what the project says about the failure: code around a "
                           "PHP error, where a missing class is, cards of the files involved"))
+    p.add_argument("--native-tools", action="store_true",
+                   help=_("with --project-view tools: declares the tools to the server, so that each "
+                          "model calls them in its own form"))
     p.add_argument("--request-timeout", type=int, default=900, metavar="S",
                    help=_("seconds allowed per request to the model"))
     p.add_argument("--resume", metavar="RESULTS",

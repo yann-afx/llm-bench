@@ -28,7 +28,8 @@ class FakeServer:
                 fake.requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
                 text = fake.answers.pop(0)
                 body = json.dumps({
-                    "choices": [{"message": {"content": text}, "finish_reason": "stop"}],
+                    "choices": [{"message": text if isinstance(text, dict) else {"content": text},
+                                 "finish_reason": "stop"}],
                     "usage": {"prompt_tokens": 100, "completion_tokens": 20},
                     "timings": {"prompt_per_second": 1000.0, "predicted_per_second": 50.0},
                 }).encode()
@@ -288,6 +289,56 @@ class RunBlindTask(unittest.TestCase):
                     self.assertIn("retry-facts", record["variant"])
                     self.assertRegex(feedback, r"(?m)^> \d+: .*\$this->nothing\(\)")
                     self.assertIn("has no method nothing. Its methods: ", feedback)
+
+
+    def test_native_tools(self):
+        def turn(*calls):
+            return {"content": None, "reasoning_content": "Look first.", "tool_calls": [
+                {"id": f"c{i}", "type": "function", "function": {"name": n, "arguments": json.dumps(a)}}
+                for i, (n, a) in enumerate(calls)]}
+        both = turn(("read_file", {"file": self.t.target}), ("list_files", {}))
+        with mock.patch.object(runner, "MAX_TOOL_CALLS", 2):
+            record, server = self.run_with([both, both, self.answer], "tools", native_tools=True)
+        self.assertTrue(record["passed"])
+        self.assertIn("native-tools", record["variant"])
+        self.assertEqual([c["tool"] for c in record["tool_calls"]], ["read_file", "list_files"])
+        self.assertTrue(record["read_target"])
+        first, second, third = (r for r in server.requests)
+        self.assertEqual(len(first["tools"]), 5)
+        self.assertNotIn("```tool", first["messages"][0]["content"])
+        self.assertEqual([m["role"] for m in second["messages"][2:]], ["assistant", "tool", "tool"])
+        self.assertEqual([m["tool_call_id"] for m in second["messages"][3:]], ["c0", "c1"])
+        self.assertEqual(second["messages"][2]["reasoning_content"], "Look first.")
+        self.assertIn(f"{self.t.target}, lines 1-", second["messages"][3]["content"])
+        self.assertIn("No tool calls left", third["messages"][-1]["content"])
+
+        # Without the option nothing is declared to the server.
+        _, server = self.run_with([self.answer], "tools")
+        self.assertNotIn("tools", server.requests[0])
+
+
+class NativeCallsInAStream(unittest.TestCase):
+    def test_pieces_are_put_together(self):
+        def chunk(**delta):
+            return "data: " + json.dumps({"choices": [{"delta": delta}]}) + "\n\n"
+        body = (chunk(tool_calls=[{"index": 0, "id": "a", "function": {"name": "read_file", "arguments": ""}}])
+                + chunk(tool_calls=[{"index": 0, "function": {"arguments": '{"file": '}}])
+                + chunk(tool_calls=[{"index": 0, "function": {"arguments": '"a.php"}'}}])
+                + chunk(tool_calls=[{"index": 1, "id": "b", "function": {"name": "list_files", "arguments": "{}"}}])
+                + "data: [DONE]\n\n").encode()
+
+        class Response(list):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+        with mock.patch.object(client.urllib.request, "urlopen",
+                               return_value=Response(body.splitlines(keepends=True))):
+            out = client.chat("http://x/v1", "m", [], received_text=lambda *a: None)
+        self.assertIsNone(out.error)
+        self.assertEqual([projecttools.native_call(c) for c in out.tool_calls],
+                         [projecttools.Call("read_file", ["a.php"]), projecttools.Call("list_files", [])])
 
 
 class Pattern(unittest.TestCase):

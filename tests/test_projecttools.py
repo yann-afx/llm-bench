@@ -104,6 +104,17 @@ class Tools(unittest.TestCase):
             call = pt.parse_call(text)
             self.assertEqual((call.name, call.args, call.error), (name, args, None), text)
 
+    def test_calls_returned_by_the_server(self):
+        def call(name, arguments):
+            return pt.native_call({"id": "1", "function": {"name": name, "arguments": arguments}})
+        self.assertEqual(call("read_file", '{"end": 9, "file": "a.php"}').args, ["a.php", "", "9"])
+        self.assertEqual(call("search_code", '{"pattern": "x", "path": null}').args, ["x"])
+        self.assertEqual(call("list_files", "").args, [])
+        self.assertIn("not valid JSON", self.tools.run(call("read_file", '{"file": ')))
+        names = [t["function"]["name"] for t in pt.native_specs(["data"])]
+        self.assertEqual(names, [*pt.NATIVE_SLOTS])
+        self.assertNotIn("read_card", str(pt.native_specs()))
+
     def test_or_written_as_in_grep(self):
         self.assertEqual(self.tools.search_code(r"listAll\|class Doc"),
                          self.tools.search_code("listAll|class Doc"))

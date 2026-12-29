@@ -104,7 +104,10 @@ voit du projet est une option du run, `--project-view` :
   4 appels au moins, même si le premier essai les a tous pris, et le modèle est prévenu
   quand il renvoie les mêmes modifications. Avec `--retry-facts`, il reçoit aussi le code
   autour d'une erreur PHP, le fichier d'une classe manquante et ceux qui la chargent, les
-  vraies méthodes d'une classe, et les fiches des fichiers concernés.
+  vraies méthodes d'une classe, et les fiches des fichiers concernés. Avec `--native-tools`,
+  les outils sont déclarés au serveur (`tools` de l'API OpenAI) et chaque modèle les appelle
+  dans le format appris à l'entraînement : à employer pour comparer des modèles, car certains
+  n'écrivent jamais la forme texte du banc.
 
 Les fichiers montrés se choisissent dans `fixture.toml`, au-dessus de ses tables
 `[[gates]]` : `project_ext = [".php", ".js"]` et `project_exclude = [".min.", "jquery"]`. Les

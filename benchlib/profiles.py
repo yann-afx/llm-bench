@@ -63,6 +63,7 @@ OPTIONS = {
             "project_base": ("--project-base", "value"),
             "retry_help": ("--retry-help", "flag"),
             "retry_facts": ("--retry-facts", "flag"),
+            "native_tools": ("--native-tools", "flag"),
             "request_timeout": ("--request-timeout", "value")},
     UNDERSTANDING: {**_COMMON,
                     "project": ("--project", "value"),

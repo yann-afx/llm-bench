@@ -25,6 +25,7 @@ class Completion:
     gen_tps: float | None = None       # generation speed (tokens/s)
     finish_reason: str | None = None   # "length": answer cut off by max_tokens
     reasoning: str = ""                # reasoning separated by the server (reasoning_content)
+    tool_calls: list[dict] = field(default_factory=list)   # native calls, as the API returns them
     loop: bool = False               # stopped midway: the model was going round in circles
     raw: dict = field(default_factory=dict)
 
@@ -116,6 +117,7 @@ def chat(base_url: str, model: str, messages: list[dict], *, temperature: float 
     # Reasoning models sometimes slip their reasoning into the content.
     out.text = THINK_RE.sub("", msg.get("content") or "").strip()
     out.reasoning = msg.get("reasoning_content") or ""
+    out.tool_calls = msg.get("tool_calls") or []
 
     usage = data.get("usage") or {}
     out.prompt_tokens = usage.get("prompt_tokens")
@@ -162,6 +164,7 @@ def _chat_stream(base_url: str, model: str, messages: list[dict], *, temperature
     out = Completion()
     chunks: list[str] = []
     reasoning: list[str] = []
+    calls: dict[int, dict] = {}        # native tool calls, sent in pieces, by index
     last: dict = {}
     received_parts, size, seen = 0, 0, 0   # chunks received (~ tokens), characters, at the last check
     start = time.monotonic()
@@ -189,6 +192,14 @@ def _chat_stream(base_url: str, model: str, messages: list[dict], *, temperature
                         chunks.append(delta["content"])
                         size += len(delta["content"])
                         received_text("answer", delta["content"])
+                    for piece in delta.get("tool_calls") or []:
+                        call = calls.setdefault(piece.get("index", len(calls)), {
+                            "id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                        call["id"] = piece.get("id") or call["id"]
+                        func = piece.get("function") or {}
+                        call["function"]["name"] = func.get("name") or call["function"]["name"]
+                        call["function"]["arguments"] += func.get("arguments") or ""
+                        received_text("answer", (func.get("name") or "") + (func.get("arguments") or ""))
                     if choice.get("finish_reason"):
                         out.finish_reason = choice["finish_reason"]
                     received_parts += 1
@@ -204,7 +215,8 @@ def _chat_stream(base_url: str, model: str, messages: list[dict], *, temperature
         return out
     out.wall_s = time.monotonic() - start
     out.raw = last
-    if not chunks and out.finish_reason is None:
+    out.tool_calls = [calls[i] for i in sorted(calls)]
+    if not chunks and not calls and out.finish_reason is None:
         out.error = "stream with neither content nor end"
         return out
     out.text = THINK_RE.sub("", "".join(chunks)).strip()

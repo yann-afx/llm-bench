@@ -20,6 +20,7 @@ project_exclude), inside the sandbox.
 from __future__ import annotations
 
 import fnmatch
+import json
 import re
 import shlex
 from collections.abc import Callable
@@ -52,6 +53,38 @@ search_code "function upload" includes/
 CARD_HELP = """- read_card NAME                      a card of the knowledge base: a topic ({topics})
                                       or the path of a file
 """
+
+# The same tools, declared to the server (run option --native-tools): each model then calls
+# them in the form it was trained on, and the server reads the calls.
+_SPECS = {
+    "list_files": ("The project's files, optionally under a directory.",
+                   {"dir": ("string", "directory", False)}),
+    "search_code": ("Lines matching a regular expression (case-insensitive).",
+                    {"pattern": ("string", "regular expression", True),
+                     "path": ("string", 'only in this file, directory or glob such as "*.php"', False)}),
+    "read_file": (f"Lines of a file, exactly as they are in it (at most {MAX_LINES_READ} lines per call).",
+                  {"file": ("string", "path of the file", True),
+                   "start": ("integer", "first line", False), "end": ("integer", "last line", False)}),
+    "find_symbol": ("Where functions, methods and classes whose name contains NAME are defined.",
+                    {"name": ("string", "name or part of it", True)}),
+    "callers": ("The lines that call a function or method.",
+                {"name": ("string", "function or method", True)}),
+}
+
+
+def native_specs(topics: list[str] | None = None) -> list[dict]:
+    """The tools in the format of the OpenAI API; read_card only with a knowledge base."""
+    specs = dict(_SPECS)
+    if topics:
+        specs["read_card"] = ("A card of the knowledge base.", {
+            "name": ("string", f"a topic ({', '.join(topics)}) or the path of a file", True)})
+    return [{"type": "function", "function": {
+        "name": name, "description": text, "parameters": {
+            "type": "object",
+            "properties": {k: {"type": t, "description": d} for k, (t, d, _r) in params.items()},
+            "required": [k for k, (_t, _d, r) in params.items() if r]}}}
+        for name, (text, params) in specs.items()]
+
 
 TOOL_BLOCK_RE = re.compile(r"```tool[ \t]*\n(.*?)```", re.DOTALL)
 NATIVE_CALL_RE = re.compile(r"<tool_call>\s*(.*?)(?:</tool_call>|\Z)", re.DOTALL)
@@ -158,6 +191,26 @@ def parse_call(text: str) -> Call | None:
             return _text_call(m.group(1))
         return Call("?", error="tool call without a function name")
     return None
+
+
+def native_call(call: dict) -> Call:
+    """A call returned by the server (OpenAI format): its arguments, in positional order."""
+    func = call.get("function") or {}
+    name = func.get("name") or "?"
+    try:
+        given = json.loads(func.get("arguments") or "{}")
+    except json.JSONDecodeError as e:
+        return Call(name, error=f"arguments are not valid JSON ({e})")
+    if not isinstance(given, dict):
+        return Call(name, error="arguments must be a JSON object")
+    named = {k: str(v) for k, v in given.items() if v is not None}
+    args = []
+    for aliases in NATIVE_SLOTS.get(name, []):
+        key = next((k for k in aliases if k in named), None)
+        args.append(named.pop(key) if key else "")
+    while args and not args[-1]:
+        args.pop()
+    return Call(name, args + list(named.values()))
 
 
 class ProjectTools:

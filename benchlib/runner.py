@@ -80,6 +80,14 @@ SYSTEM_TOOLS = (
     "without any tool block."
 )
 
+# With --native-tools the server describes the tools to the model.
+SYSTEM_NATIVE_TOOLS = (
+    "\n\nBefore answering, explore the project with the tools you are given: at most {calls} "
+    "calls for the whole task.\n\n"
+    "When you have seen enough, answer with your changes only, in the format above, "
+    "without calling a tool."
+)
+
 # Knowledge base (--project-base): what the prompt always gives; the model reads the rest
 # with read_card. The whole base would not leave room for the tools in 32k.
 BASE_TOPICS = ("architecture",)
@@ -263,7 +271,8 @@ def project_base_module():
     return project_base
 
 
-def build_files_prompt(task: Task, sandbox: Path, project: str, base: dict | None = None) -> list[dict]:
+def build_files_prompt(task: Task, sandbox: Path, project: str, base: dict | None = None,
+                       native: bool = False) -> list[dict]:
     """Blind task: the instructions and a view of the project, never the target. The
     project comes first: from one task to the next only the instructions (and the
     files changed by prerequisites) differ, so the server can reuse its cache."""
@@ -272,6 +281,8 @@ def build_files_prompt(task: Task, sandbox: Path, project: str, base: dict | Non
         system = SYSTEM_FILES + SYSTEM_TOOLS.format(
             calls=MAX_TOOL_CALLS,
             help=projecttools.TOOLS_HELP.format(max_lines=projecttools.MAX_LINES_READ))
+        if native:
+            system = SYSTEM_FILES + SYSTEM_NATIVE_TOOLS.format(calls=MAX_TOOL_CALLS)
         if base:
             cards = projecttools.CARD_HELP.format(topics=", ".join(base["topics"]))
             system = system.replace("Example:\n```tool", cards + "Example:\n```tool") + SYSTEM_BASE
@@ -292,9 +303,9 @@ def build_files_prompt(task: Task, sandbox: Path, project: str, base: dict | Non
 
 
 def build_prompt(task: Task, sandbox: Path, project: str = "tree",
-                 base: dict | None = None) -> list[dict]:
+                 base: dict | None = None, native: bool = False) -> list[dict]:
     if task.mode == "files":
-        return build_files_prompt(task, sandbox, project, base)
+        return build_files_prompt(task, sandbox, project, base, native)
     parts = [f"Instructions:\n{task.prompt}"]
     for rel in task.context:
         parts.append(f"Existing file, read-only: `{rel}`\n```\n"
@@ -459,8 +470,8 @@ class _Explorer:
             return None                       # edit blocks: this is the answer
         return projecttools.parse_call(text)
 
-    def answer(self, messages: list[dict], text: str, call: projecttools.Call,
-               attempt: int) -> None:
+    def _output(self, call: projecttools.Call, attempt: int) -> str:
+        """Run a call and record it, or say that none is left."""
         if self.left() <= 0:
             output = ("No tool calls left. Answer now with your changes only, in the "
                       "format given at the start.")
@@ -472,9 +483,11 @@ class _Explorer:
                     edits.safe_path(call.args[0]) == self.target:
                 self.record["read_target"] = True
             output += f"\n\n({self.left()} tool call(s) left)"
-        if len(text) > TOOL_TURN_KEPT:        # the call that was run is the last one: keep the end
-            text = "[... beginning of this turn removed ...]\n" + text[-TOOL_TURN_KEPT:]
-        size = sum(len(m["content"]) for m in messages) + len(text) + len(output)
+        return output
+
+    def _make_room(self, messages: list[dict], added: int) -> None:
+        """Shorten the oldest outputs when the conversation, with `added` characters, gets too long."""
+        size = sum(len(m["content"]) for m in messages) + added
         for i in self.outputs[:-(TOOL_OUTPUTS_KEPT - 1) or None]:
             if size <= TOOL_CONTEXT + self.base_chars:
                 break
@@ -482,6 +495,29 @@ class _Explorer:
             if len(old) > TOOL_OUTPUT_OLD and not old.endswith("[... older output shortened ...]"):
                 messages[i]["content"] = old[:TOOL_OUTPUT_OLD] + "\n[... older output shortened ...]"
                 size -= len(old) - len(messages[i]["content"])
+
+    def answer_native(self, messages: list[dict], completion: client.Completion, attempt: int) -> None:
+        """Native calls (--native-tools): each one gets its own answer."""
+        calls = [{**c, "id": c.get("id") or f"call_{len(messages)}_{i}"}
+                 for i, c in enumerate(completion.tool_calls)]
+        outputs = [self._output(projecttools.native_call(c), attempt) for c in calls]
+        text = completion.text[-TOOL_TURN_KEPT:]
+        self._make_room(messages, len(text) + sum(map(len, outputs)))
+        turn = {"role": "assistant", "content": text, "tool_calls": calls}
+        if completion.reasoning:       # models that reason between two calls expect it back
+            turn["reasoning_content"] = completion.reasoning[-TOOL_TURN_KEPT:]
+        messages.append(turn)
+        for call, output in zip(calls, outputs):
+            messages.append({"role": "tool", "tool_call_id": call["id"],
+                             "name": (call.get("function") or {}).get("name") or "?", "content": output})
+            self.outputs.append(len(messages) - 1)
+
+    def answer(self, messages: list[dict], text: str, call: projecttools.Call,
+               attempt: int) -> None:
+        output = self._output(call, attempt)
+        if len(text) > TOOL_TURN_KEPT:        # the call that was run is the last one: keep the end
+            text = "[... beginning of this turn removed ...]\n" + text[-TOOL_TURN_KEPT:]
+        self._make_room(messages, len(text) + len(output))
         messages += [{"role": "assistant", "content": text},
                      {"role": "user", "content": output}]
         self.outputs.append(len(messages) - 1)
@@ -492,7 +528,7 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
              received_text: client.Receiver | None = None, recall: bool = False,
              with_handoff: bool = False, project: str = "tree", timeout: int = 900,
              base: dict | None = None, retry_help: bool = False,
-             retry_facts: bool = False) -> dict:
+             retry_facts: bool = False, native_tools: bool = False) -> dict:
     """`received_text` (optional) receives the model's output as it streams (see
     client.chat), and ("call", "attempt n/N") before each call.
 
@@ -504,11 +540,16 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
     correction of a blind task has at least RETRY_CALLS tool calls.
     `retry_facts`: adds to each correction what the project says about the failure
     (benchlib/facts.py).
+    `native_tools`: with "tools", the tools are declared to the server and the model calls
+    them in its own form, instead of the bench's text form.
     `timeout`: seconds allowed per request (reading a whole project can take minutes)."""
     sandbox = make_task_sandbox(task)
     target = sandbox / task.target
     original = target.read_text() if target.exists() else None
-    messages = build_prompt(task, sandbox, project, base)
+    native_tools = native_tools and task.mode == "files" and project == "tools"
+    messages = build_prompt(task, sandbox, project, base, native_tools)
+    tools_sent = {"tools": projecttools.native_specs(list(base["topics"]) if base else None)} \
+        if native_tools else None
     touched: dict[str, str | None] = {}
     explorer = None
     if with_handoff:
@@ -525,7 +566,8 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
     options = [name for name, active in (("recall", recall), ("handoff", with_handoff),
                                          (f"project-{project}", task.mode == "files"),
                                          ("project-base", task.mode == "files" and bool(base)),
-                                         ("retry-help", retry_help), ("retry-facts", retry_facts))
+                                         ("retry-help", retry_help), ("retry-facts", retry_facts),
+                                         ("native-tools", native_tools))
                if active]
     if options:
         record["variant"] = options
@@ -546,7 +588,7 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                 while True:
                     completion = client.chat(base_url, model, messages, temperature=temperature,
                                        max_tokens=max_tokens, seed=seed, received_text=received_text,
-                                       timeout=timeout)
+                                       timeout=timeout, extra=tools_sent)
                     record["wall_s"] += completion.wall_s
                     record["prompt_tokens"] += completion.prompt_tokens or 0
                     record["completion_tokens"] += completion.completion_tokens or 0
@@ -554,6 +596,11 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                         record["prefill_tps"].append(completion.prefill_tps)
                     if completion.gen_tps:
                         record["gen_tps"].append(completion.gen_tps)
+                    if native_tools and completion.tool_calls and not (
+                            explorer.left() <= 0 and no_call_left_said):
+                        no_call_left_said = explorer.left() <= 0
+                        explorer.answer_native(messages, completion, attempt)
+                        continue
                     call = explorer.call_of(completion.text) if explorer and not completion.error else None
                     if call is None or (explorer.left() <= 0 and no_call_left_said):
                         break

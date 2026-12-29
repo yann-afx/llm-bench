@@ -96,7 +96,10 @@ option, `--project-view`:
   With `--retry-help`, each correction has at least 4 calls, even when the first attempt used
   them all, and the model is told when it sends the same changes again. With `--retry-facts`,
   it also gets the code around a PHP error, the file of a missing class and who loads it, the
-  real methods of a class, and the cards of the files involved.
+  real methods of a class, and the cards of the files involved. With `--native-tools`, the
+  tools are declared to the server (`tools` of the OpenAI API) and each model calls them in
+  the form it was trained on: use it to compare models, since some never write the bench's
+  text form.
 
 The files shown are chosen in `fixture.toml`, above its `[[gates]]` tables:
 `project_ext = [".php", ".js"]` and `project_exclude = [".min.", "jquery"]`. The results
