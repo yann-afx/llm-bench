@@ -98,6 +98,19 @@ class PauseAndResume(unittest.TestCase):
         self.assertEqual((rec["recall"], rec["precision"], rec["wrong"]), (1.0, 1.0, []))
         self.assertEqual(rec["cited"], ["a.php", "page.html"])
 
+        # With score_all_files, the same template counts as wrongly cited.
+        self.questions.write_text("score_all_files = true\n" + self.questions.read_text())
+        server = FakeServer(["ok", "FILES: a.php, page.html"])
+        try:
+            out = self.run_evaluate(server.url, ["--project", str(project), "--maps", "whole"], {})
+        finally:
+            server.close()
+        second = Path(out.stdout.split("results: ")[1].split()[0])
+        rec = json.loads(second.read_text().splitlines()[-1])
+        if second != results:
+            self.addCleanup(second.unlink)
+        self.assertEqual((rec["recall"], rec["wrong"]), (1.0, ["page.html"]))
+
 
 if __name__ == "__main__":
     unittest.main()

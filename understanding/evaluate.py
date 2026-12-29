@@ -215,14 +215,17 @@ def main() -> int:
         parser.error(_("--maps: possible levels are {levels}").format(
             levels=", ".join(code_map.LEVELS)))
     known = known_files(root)
+    all_files = tomllib.loads(args.questions.read_text()).get("score_all_files", False)
+    if all_files:
+        known = code_map.names(code_map.whole_files(root), root)
     questions = load_questions(args.questions, known, args.question)
     if not questions:
         print(_("no question to ask"), file=sys.stderr)
         return 1
     code_maps = {n: code_map.code_map(root, n) for n in levels}
-    # Templates, scripts and SQL are only shown at the "whole" level and no question expects
-    # them: citing one is neither right nor wrong.
-    not_scored = {str(f.relative_to(root)) for f in code_map.whole_files(root)} - set(known)
+    # Templates, scripts and SQL are only shown at the "whole" level. Unless the questions
+    # say `score_all_files = true`, citing one is neither right nor wrong.
+    not_scored = set() if all_files else set(code_map.names(code_map.whole_files(root), root)) - set(known)
 
     if args.preview:
         for n in levels:

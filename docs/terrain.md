@@ -107,7 +107,8 @@ may ask to read a few files before answering:
 
 With a very long context, `--maps whole` gives the project's code itself instead of a map
 (PHP, templates, scripts and SQL, without the usual libraries); `--preview` shows its size
-first, and `--request-timeout 3600` leaves time to read it.
+first, and `--request-timeout 3600` leaves time to read it. Only PHP files are scored, unless the questions file starts with
+`score_all_files = true`.
 
 ## 6. Use it
 

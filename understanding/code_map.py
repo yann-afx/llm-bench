@@ -151,6 +151,10 @@ def project_files(root: Path, extensions: set[str]) -> list[Path]:
     )
 
 
+def names(files: list[Path], root: Path) -> list[str]:
+    return [str(f.relative_to(root)) for f in files]
+
+
 def whole_files(root: Path) -> list[Path]:
     return [f for f in project_files(root, WHOLE_EXTENSIONS) if not LIBRARY.search(f.name)]
 

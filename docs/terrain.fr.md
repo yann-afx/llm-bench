@@ -116,7 +116,8 @@ répondre :
 
 Avec un très long contexte, `--maps whole` donne le code même du projet au lieu d'une carte
 (PHP, gabarits, scripts et SQL, sans les bibliothèques courantes) ; `--preview` en montre
-d'abord la taille, et `--request-timeout 3600` laisse le temps de le lire.
+d'abord la taille, et `--request-timeout 3600` laisse le temps de le lire. Seuls les fichiers PHP
+sont notés, sauf si le fichier de questions commence par `score_all_files = true`.
 
 ## 6. S'en servir
 
