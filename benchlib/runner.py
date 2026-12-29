@@ -514,6 +514,8 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
     if with_handoff:
         messages[0]["content"] += handoff.SYSTEM_INSTRUCTION
     record: dict = {
+        # What a hidden check tells the model after a failure. Before 29/12/2026: "nothing" (no key).
+        "feedback": "symptoms",
         "task": task.id, "family": task.family, "mode": task.mode, "model": model,
         "seed": seed, "passed": False, "attempts": 0, "first_pass": False,
         "clean_edit": None, "failure": None, "attempt_log": [],
@@ -633,7 +635,7 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                         break
                     record["failure"] = next(r.name for r in results if r.status == "fail")
                     feedback = ("The checks failed:\n\n"
-                                + gates.feedback_text(results, fatal=True))
+                                + gates.feedback_text(results))
                     errors = gates.php_errors("\n".join(r.output for r in results if r.status == "fail"))
                     if errors:
                         log["php_errors"] = errors

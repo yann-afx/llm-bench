@@ -60,7 +60,9 @@ finale, nombre de tentatives, part des blocs appliqués à l'identique, vitesse 
 génération et de lecture du prompt, pics de VRAM et de RAM, temps moyen.
 
 Chaque tâche a une **vérification cachée** qui teste le comportement réel. En cas
-d'échec, le modèle apprend seulement qu'elle a échoué, jamais son contenu.
+d'échec, le modèle reçoit ce qu'un développeur aurait dans la vraie vie : ce qui ne marche
+toujours pas (les lignes `FAIL:` du contrôle, comme un utilisateur le signalerait) et les
+erreurs PHP du code du projet. Il ne voit jamais le contrôle lui-même.
 
 ## Installation
 
@@ -199,7 +201,7 @@ en cours (F12).*
 4. `./bench.py selftest --task <id>`.
 
 Un gate peut porter `requires = ["binaire"]` (ignoré si l'outil manque) et
-`feedback = false` (sa sortie n'est pas renvoyée au modèle, sauf les erreurs PHP du code du projet).
+`feedback = false` (le modèle ne reçoit que ses lignes `FAIL: ...` et les erreurs PHP du code du projet).
 
 Une tâche peut déclarer `prerequisites = ["autre-tache"]` : la solution de référence de ces
 tâches est appliquée au bac à sable avant de commencer. Utile quand une correction en

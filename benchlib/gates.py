@@ -94,13 +94,27 @@ def php_errors(output: str, limit: int = 3) -> list[str]:
     return seen[:limit]
 
 
-def feedback_text(results: list[GateResult], fatal: bool = False) -> str:
+MAX_SYMPTOMS = 12
+MAX_SYMPTOM_CHARS = 300
+
+
+def symptoms(output: str) -> list[str]:
+    """What a hidden check found not to work, in its own words: its "FAIL: ..." lines, which
+    say what was expected, without the paths and code of the test. PHP errors are left to
+    php_errors."""
+    found = [l[5:].strip() for l in output.splitlines() if l.startswith("FAIL:")]
+    clean = [OUTSIDE_COPY.sub("(test script)", SANDBOX_COPY.sub("", l))[:MAX_SYMPTOM_CHARS]
+             for l in found if l and not PHP_ERROR.search(l)]
+    return list(dict.fromkeys(clean))[:MAX_SYMPTOMS]
+
+
+def feedback_text(results: list[GateResult]) -> str:
     """Error text sent back to the model for the next attempt.
 
-    Hidden checks (feedback = false) only reveal that they failed, never their content:
-    otherwise the model learns the test, not the task.
-    `fatal` (for a tool that asks for it): they also pass on the PHP fatal errors that
-    occurred in the model's code (message and line, without the test).
+    A hidden check (feedback = false) never shows its code or its raw output: otherwise the
+    model learns the test, not the task. It gives what a developer would get in real life:
+    what still does not work, as a user would report it, and the PHP errors of the project's
+    code, as the logs show them.
     """
     parts = []
     for r in results:
@@ -108,12 +122,12 @@ def feedback_text(results: list[GateResult], fatal: bool = False) -> str:
             continue
         if r.feedback:
             parts.append(f"[{r.name}]\n{r.output}")
-        else:
-            text = (f"[{r.name}] The expected behaviour is not met. "
-                     "Read the instructions again.")
-            errors = php_errors(r.output) if fatal else []
-            if errors:
-                text += ("\nWhile running your code, PHP stopped with:\n"
-                          + "\n".join(f"- {e}" for e in errors))
-            parts.append(text)
+            continue
+        text = f"[{r.name}] The expected behaviour is not met."
+        if seen := symptoms(r.output):
+            text += " These points were expected and do not work:\n" + "\n".join(f"- {s}" for s in seen)
+        if errors := php_errors(r.output):
+            text += ("\nWhile running your code, PHP stopped with:\n"
+                     + "\n".join(f"- {e}" for e in errors))
+        parts.append(text if seen or errors else text + " Read the instructions again.")
     return "\n\n".join(parts)

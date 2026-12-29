@@ -68,8 +68,9 @@ For each task:
 2. `checks/<id>.<ext>`: a script that exits with 0 when the change is right. It tests the
    **behaviour** (call the function, load the page, query the database), not the text of the
    code, so that any correct solution passes. Mark it `feedback = false` so that the model
-   does not see its output: it must not be able to tune its answer to the test. PHP
-   errors in the project's code are still sent to it.
+   does not see the test: it must not be able to tune its answer to it. It only gets the
+   `FAIL: ...` lines and the PHP errors of the project's code, so write each `FAIL:` label as
+   a user would report the problem ("FAIL: the administrator can open the version").
 3. `solutions/<id>.txt`: the reference answer, in the format the model must use (the whole
    file in a code block for `mode = "whole"`, SEARCH/REPLACE blocks for `mode = "blocks"`).
 4. `./bench.py selftest --task <id>`: the untouched code must **fail** the checks, and the

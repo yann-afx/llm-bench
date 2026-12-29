@@ -72,8 +72,10 @@ Pour chaque tâche :
 2. `checks/<id>.<ext>` : un script qui sort avec le code 0 quand la modification est juste. Il
    teste le **comportement** (appeler la fonction, charger la page, interroger la base), pas
    le texte du code, pour que toute solution correcte passe. Marquez-le `feedback = false`
-   pour que le modèle ne voie pas sa sortie : il ne doit pas pouvoir ajuster sa réponse au
-   test. Les erreurs PHP du code du projet lui sont quand même transmises.
+   pour que le modèle ne voie pas le test : il ne doit pas pouvoir y ajuster sa réponse. Il
+   ne reçoit que les lignes `FAIL: ...` et les erreurs PHP du code du projet ; écrivez donc
+   chaque libellé `FAIL:` comme un utilisateur signalerait le problème (« FAIL:
+   l'administrateur peut ouvrir la version »).
 3. `solutions/<id>.txt` : la réponse de référence, au format que doit employer le modèle (le
    fichier entier dans un bloc de code pour `mode = "whole"`, des blocs SEARCH/REPLACE pour
    `mode = "blocks"`).

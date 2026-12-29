@@ -47,6 +47,17 @@ class Feedback(unittest.TestCase):
         self.assertNotIn("assert", text)
         self.assertIn("[behaviour] The expected behaviour is not met.", text)
 
+    def test_hidden_check_gives_symptoms_without_the_test(self):
+        out = ("FAIL: admin can open the version\nFAIL: no PHP fatal error: PHP Fatal error:  boom in "
+               "/home/u/.sandbox/x-1/work/a.php:3\nFAIL: page loads in /home/u/bench/checks/secret.php\n"
+               "$client->get('version', 12)\nFAIL: admin can open the version\n")
+        self.assertEqual(gates.symptoms(out), ["admin can open the version", "page loads in (test script)"])
+        text = gates.feedback_text([gates.GateResult("behaviour", "fail", out, feedback=False)])
+        self.assertIn("do not work:\n- admin can open the version\n", text)
+        self.assertIn("- PHP Fatal error: boom in a.php on line 3", text)
+        self.assertNotIn("secret", text)
+        self.assertNotIn("$client", text)
+
     def test_visible_check_gives_its_output(self):
         res = [gates.GateResult("php-lint", "fail", "Parse error on line 3")]
         self.assertEqual(gates.feedback_text(res), "[php-lint]\nParse error on line 3")
@@ -60,7 +71,7 @@ class Feedback(unittest.TestCase):
             "PHP Fatal error: boom",
         ])
         res = [gates.GateResult("behaviour", "fail", out, feedback=False)]
-        text = gates.feedback_text(res, fatal=True)
+        text = gates.feedback_text(res)
         self.assertIn("- PHP Fatal error: boom", text)
         self.assertNotIn("checks/", text)
 
