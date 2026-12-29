@@ -47,6 +47,20 @@ class ProjectBase(unittest.TestCase):
         self.assertEqual(project_base.named_files(code, "one.js, ../js/one.js, x.php, b/x.php"),
                          (["js/one.js", "b/x.php"], ["x.php"]))
 
+    def test_classes_a_file_uses_without_loading_them(self):
+        code = {"doc.php": "<?php\nclass Doc extends Base {\n  function a() { new Lang(1); Cat::all(); Other::x(); }\n"
+                           "  // new Hidden();\n}\n",
+                "base.php": "<?php\nclass Base {}\nclass Hidden {}\n",
+                "lang.php": "<?php\nclass Lang {}\n", "cat.php": "<?php\nclass Cat {}\n",
+                "all.php": "<?php\nrequire_once 'cat.php';\nrequire_once('base.php');\n",
+                "short.php": "<?php\nrequire_once 'doc.php';\n",
+                "page.php": "<?php\nrequire_once 'all.php';\nrequire_once 'doc.php';\n$d = new Doc(); Cat::all(); lang::x();\n"}
+        found = project_base.classes_to_load(code)
+        self.assertEqual(found["doc.php"], ["Base", "Lang", "Cat"])
+        self.assertEqual(found["page.php"], ["Lang"])     # Doc, Cat and Base are loaded
+        self.assertEqual(found["short.php"], ["Base", "Lang", "Cat"])     # needed by doc.php
+        self.assertEqual(found["lang.php"], [])
+
     def test_only_the_cards_of_changed_files_are_rewritten(self):
         out, _ = self.run_base("build files", [CARD] * 3)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)

@@ -38,6 +38,9 @@ from benchlib.i18n import _  # noqa: E402
 
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 FILE_NAME = re.compile(r"[\w./-]+\.(?:php|inc|phtml|html|js|css|sql)\b")
+# new X, X::, extends X, instanceof X, catch (X
+CLASS_USE = re.compile(r"\bnew\s+\\?(\w+)|\b(\w+)\s*::|\b(?:extends|instanceof)\s+\\?(\w+)|"
+                       r"\bcatch\s*\(\s*\\?(\w+)", re.IGNORECASE)
 MAX_FILE = 70000             # characters of a file given to the model: about 20k tokens
 
 # Prompts sent to the models (never translated).
@@ -115,6 +118,35 @@ def links(code: dict[str, str]) -> dict[str, list[str]]:
     return out
 
 
+def classes_to_load(code: dict[str, str]) -> dict[str, list[str]]:
+    """For each PHP file, the project's classes that it, or a file it includes, uses and that none
+    of them loads: whoever includes the file must load them. Approximate, like code_map:
+    an include counts wherever it is written, even in a branch."""
+    source, defined = {}, {}
+    for path, text in code.items():
+        if Path(path).suffix.lower() in code_map.EXTENSIONS:
+            text = code_map.COMMENT_LINE.sub("", code_map.BLOCK_COMMENT.sub("", text))
+            source[path] = text
+            for m in code_map.CLASS.finditer(text):
+                defined.setdefault(m.group(2).lower(), (m.group(2), path))
+    includes, uses = {}, {}
+    for path, text in source.items():
+        uses[path] = [defined[n] for groups in CLASS_USE.findall(code_map.INCLUSION.sub("", text))
+                      for n in [next(g for g in groups if g).lower()] if n in defined]
+        includes[path] = [p for m in code_map.INCLUSION.finditer(text)
+                          for p in named_files(code, m.group(1), os.path.dirname(path))[0]]
+    out = {}
+    for path in source:
+        loaded, todo = [path], [path]
+        while todo:
+            new = [p for p in includes.get(todo.pop(), []) if p not in loaded]
+            loaded += new
+            todo += new
+        out[path] = code_map.unique(name for p in loaded for name, file in uses.get(p, [])
+                                    if file not in loaded)
+    return out
+
+
 def load(path: Path) -> dict:
     if path.exists():
         return json.loads(path.read_text())
@@ -151,19 +183,23 @@ def render(base: dict, root: Path, topics: tuple[str, ...] = tuple(TOPICS)) -> s
     for path, targets in out_links.items():
         for t in targets:
             used_by[t].append(path)
+    to_load = classes_to_load(code)
     old_files, old_topics = set(stale_files(base, code)), set(stale_topics(base, code))
     out = ["# Project knowledge base"]
     for name in topics:
         if name in base["topics"]:
             old = " (OUT OF DATE: the code changed since)" if name in old_topics else ""
             out.append(f"# Topic: {name}{old}\n{base['topics'][name]['text']}")
-    out.append("# Files\nused by: the files whose code names this one (extracted from the code)")
+    out.append("# Files\nExtracted from the code:\n- used by: the files whose code names this one\n"
+               "- needs loaded: classes that this file, or a file it includes, uses and that none of "
+               "them loads; to include it from a new place, load them too")
     for path in code:
         card = base["files"].get(path)
         summary = card["summary"] if card else "(no card)"
         old = " (OUT OF DATE)" if card and path in old_files else ""
         users = ", ".join(used_by[path]) or "no other file"
-        out.append(f"## {path}{old}\n{summary}\nused by: {users}")
+        needs = f"\nneeds loaded: {', '.join(to_load[path])}" if to_load.get(path) else ""
+        out.append(f"## {path}{old}\n{summary}\nused by: {users}{needs}")
     return "\n\n".join(out) + "\n"
 
 
@@ -177,7 +213,9 @@ def read_card(base: dict, root: Path, name: str) -> str:
     if name in base["files"]:
         card = base["files"][name]
         old = " (OUT OF DATE: the code changed since)" if name in stale_files(base, code) else ""
-        return "\n".join([f"## {name}{old}", card["summary"], *card["points"]])
+        needs = classes_to_load(code).get(name)
+        return "\n".join([f"## {name}{old}", card["summary"], *card["points"],
+                          *([f"- needs loaded: {', '.join(needs)}"] if needs else [])])
     return f"no such card: {name}. Topics: {', '.join(base['topics'])}; or the path of a file."
 
 
