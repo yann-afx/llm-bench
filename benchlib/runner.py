@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 import tempfile
 import tomllib
 from dataclasses import dataclass, field
@@ -76,6 +77,15 @@ SYSTEM_TOOLS = (
     "the whole task.\n{help}\n\n"
     "When you have seen enough, answer with your changes only, in the format above, "
     "without any tool block."
+)
+
+# Knowledge base (--project-base): what the prompt always gives; the model reads the rest
+# with read_card. The whole base would not leave room for the tools in 32k.
+BASE_TOPICS = ("architecture",)
+SYSTEM_BASE = (
+    "\n\nYou are given a knowledge base of the project, written earlier from its code: use "
+    "it to go straight to the right files. The code is the reference: read the lines you "
+    "change, above all when a card is marked OUT OF DATE."
 )
 
 
@@ -243,7 +253,16 @@ def project_files(fx: Fixture, sandbox: Path) -> list[str]:
     return sorted(found)
 
 
-def build_files_prompt(task: Task, sandbox: Path, project: str) -> list[dict]:
+def project_base_module():
+    """understanding/project_base.py, loaded only by the runs that use a knowledge base."""
+    folder = str(ROOT / "understanding")
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    import project_base
+    return project_base
+
+
+def build_files_prompt(task: Task, sandbox: Path, project: str, base: dict | None = None) -> list[dict]:
     """Blind task: the instructions and a view of the project, never the target. The
     project comes first: from one task to the next only the instructions (and the
     files changed by prerequisites) differ, so the server can reuse its cache."""
@@ -252,6 +271,12 @@ def build_files_prompt(task: Task, sandbox: Path, project: str) -> list[dict]:
         system = SYSTEM_FILES + SYSTEM_TOOLS.format(
             calls=MAX_TOOL_CALLS,
             help=projecttools.TOOLS_HELP.format(max_lines=projecttools.MAX_LINES_READ))
+        if base:
+            cards = projecttools.CARD_HELP.format(topics=", ".join(base["topics"]))
+            system = system.replace("Example:\n```tool", cards + "Example:\n```tool") + SYSTEM_BASE
+            view = project_base_module().render(base, sandbox, BASE_TOPICS)
+            return [{"role": "system", "content": system},
+                    {"role": "user", "content": f"{view}\n\nInstructions:\n{task.prompt}"}]
         return [{"role": "system", "content": system},
                 {"role": "user", "content": f"Instructions:\n{task.prompt}"}]
     if project == "full":
@@ -265,9 +290,10 @@ def build_files_prompt(task: Task, sandbox: Path, project: str) -> list[dict]:
             {"role": "user", "content": f"{view}\n\nInstructions:\n{task.prompt}"}]
 
 
-def build_prompt(task: Task, sandbox: Path, project: str = "tree") -> list[dict]:
+def build_prompt(task: Task, sandbox: Path, project: str = "tree",
+                 base: dict | None = None) -> list[dict]:
     if task.mode == "files":
-        return build_files_prompt(task, sandbox, project)
+        return build_files_prompt(task, sandbox, project, base)
     parts = [f"Instructions:\n{task.prompt}"]
     for rel in task.context:
         parts.append(f"Existing file, read-only: `{rel}`\n```\n"
@@ -376,8 +402,15 @@ class _Explorer:
     """Tool phase of a blind task (--project-view tools): the model calls tools until it
     answers; the calls are counted over the whole task."""
 
-    def __init__(self, task: Task, sandbox: Path, record: dict):
-        self.tools = projecttools.ProjectTools(sandbox, project_files(task.fixture, sandbox))
+    base_chars = 0         # size of the knowledge base in the prompt
+
+    def __init__(self, task: Task, sandbox: Path, record: dict, base: dict | None = None):
+        self.tools = projecttools.ProjectTools(
+            sandbox, project_files(task.fixture, sandbox),
+            (lambda name: project_base_module().read_card(base, sandbox, name)) if base else None)
+        # The base has its own room, so that both conditions keep as much of the exploration.
+        if base:
+            self.base_chars = len(project_base_module().render(base, sandbox, BASE_TOPICS))
         self.record = record
         self.target = task.target
         self.outputs: list[int] = []          # indices of the tool outputs in messages
@@ -409,7 +442,7 @@ class _Explorer:
             text = "[... beginning of this turn removed ...]\n" + text[-TOOL_TURN_KEPT:]
         size = sum(len(m["content"]) for m in messages) + len(text) + len(output)
         for i in self.outputs[:-(TOOL_OUTPUTS_KEPT - 1) or None]:
-            if size <= TOOL_CONTEXT:
+            if size <= TOOL_CONTEXT + self.base_chars:
                 break
             old = messages[i]["content"]
             if len(old) > TOOL_OUTPUT_OLD and not old.endswith("[... older output shortened ...]"):
@@ -423,18 +456,20 @@ class _Explorer:
 def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: int = 1,
              temperature: float = 0.15, max_tokens: int = 4096,
              received_text: client.Receiver | None = None, recall: bool = False,
-             with_handoff: bool = False, project: str = "tree", timeout: int = 900) -> dict:
+             with_handoff: bool = False, project: str = "tree", timeout: int = 900,
+             base: dict | None = None) -> dict:
     """`received_text` (optional) receives the model's output as it streams (see
     client.chat), and ("call", "attempt n/N") before each call.
 
     `recall`: each retry of a blocks task gives the original file again.
     `with_handoff`: see benchlib/handoff.py; same number of calls as a normal run.
     `project`: what a blind task (mode "files") shows of the project, see PROJECT_VIEWS.
+    `base`: knowledge base of the project (understanding/project_base.py), for "tools".
     `timeout`: seconds allowed per request (reading a whole project can take minutes)."""
     sandbox = make_task_sandbox(task)
     target = sandbox / task.target
     original = target.read_text() if target.exists() else None
-    messages = build_prompt(task, sandbox, project)
+    messages = build_prompt(task, sandbox, project, base)
     touched: dict[str, str | None] = {}
     explorer = None
     if with_handoff:
@@ -447,14 +482,15 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
         "prefill_tps": [], "gen_tps": [],
     }
     options = [name for name, active in (("recall", recall), ("handoff", with_handoff),
-                                         (f"project-{project}", task.mode == "files"))
+                                         (f"project-{project}", task.mode == "files"),
+                                         ("project-base", task.mode == "files" and bool(base)))
                if active]
     if options:
         record["variant"] = options
     patterns: list[str] = []
     request_made: str | None = None    # trigger, if the last message asked for the handoff
     if task.mode == "files" and project == "tools":
-        explorer = _Explorer(task, sandbox, record)
+        explorer = _Explorer(task, sandbox, record, base)
     try:
         with metrics.Sampler() as sampler:
             for attempt in range(1, retries + 2):

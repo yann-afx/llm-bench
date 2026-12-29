@@ -143,8 +143,8 @@ def stale_topics(base: dict, code: dict[str, str]) -> list[str]:
     return out
 
 
-def render(base: dict, root: Path) -> str:
-    """The base as a model receives it: the topics, then one entry per file."""
+def render(base: dict, root: Path, topics: tuple[str, ...] = tuple(TOPICS)) -> str:
+    """The base as a model receives it: the topics asked for, then one entry per file."""
     code = sources(root)
     out_links = links(code)
     used_by: dict[str, list[str]] = {p: [] for p in code}
@@ -153,7 +153,7 @@ def render(base: dict, root: Path) -> str:
             used_by[t].append(path)
     old_files, old_topics = set(stale_files(base, code)), set(stale_topics(base, code))
     out = ["# Project knowledge base"]
-    for name in TOPICS:
+    for name in topics:
         if name in base["topics"]:
             old = " (OUT OF DATE: the code changed since)" if name in old_topics else ""
             out.append(f"# Topic: {name}{old}\n{base['topics'][name]['text']}")
@@ -165,6 +165,20 @@ def render(base: dict, root: Path) -> str:
         users = ", ".join(used_by[path]) or "no other file"
         out.append(f"## {path}{old}\n{summary}\nused by: {users}")
     return "\n\n".join(out) + "\n"
+
+
+def read_card(base: dict, root: Path, name: str) -> str:
+    """One whole card, for a model that asks for it: a topic, or the path of a file."""
+    code = sources(root)
+    name = name.strip().removeprefix("./")
+    if name in base["topics"]:
+        old = " (OUT OF DATE: the code changed since)" if name in stale_topics(base, code) else ""
+        return f"# Topic: {name}{old}\n{base['topics'][name]['text']}"
+    if name in base["files"]:
+        card = base["files"][name]
+        old = " (OUT OF DATE: the code changed since)" if name in stale_files(base, code) else ""
+        return "\n".join([f"## {name}{old}", card["summary"], *card["points"]])
+    return f"no such card: {name}. Topics: {', '.join(base['topics'])}; or the path of a file."
 
 
 def file_prompt(root: Path, path: str, text: str, out_links: dict[str, list[str]]) -> str:

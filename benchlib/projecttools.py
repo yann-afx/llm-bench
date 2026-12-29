@@ -22,6 +22,7 @@ from __future__ import annotations
 import fnmatch
 import re
 import shlex
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -47,6 +48,10 @@ Example:
 ```tool
 search_code "function upload" includes/
 ```"""
+# Added when the run gives a knowledge base (--project-base).
+CARD_HELP = """- read_card NAME                      a card of the knowledge base: a topic ({topics})
+                                      or the path of a file
+"""
 
 TOOL_BLOCK_RE = re.compile(r"```tool[ \t]*\n(.*?)```", re.DOTALL)
 NATIVE_CALL_RE = re.compile(r"<tool_call>\s*(.*?)(?:</tool_call>|\Z)", re.DOTALL)
@@ -57,10 +62,10 @@ TEXT_IN_FUNC_RE = re.compile(r"<function=[\w-]+(?:[ \t]+([^\n<]+?)>?[ \t]*(?=\n|
 # <function=search_code> NEWLINE "x" *.php NEWLINE </function>
 BODY_TEXT_RE = re.compile(r"<function=[\w-]+>\s*\n([^<\n]+)\n")
 # <read_file>index.php</read_file>
-NAME_AS_TAG_RE = re.compile(r"\A<(list_files|search_code|read_file|find_symbol|callers)>([^<\n]*)")
+NAME_AS_TAG_RE = re.compile(r"\A<(list_files|search_code|read_file|find_symbol|callers|read_card)>([^<\n]*)")
 NAMED_PARAM_RE = re.compile(r"([A-Za-z_]\w*)>(.*)", re.DOTALL)
 # <tool_call>tool NEWLINE search_code "x" . NEWLINE </tool>: the text call in native tags
-TEXT_IN_NATIVE_RE = re.compile(r"\A(?:tool)?>?\s*((?:list_files|search_code|read_file|find_symbol|callers)\b[^\n<]*)")
+TEXT_IN_NATIVE_RE = re.compile(r"\A(?:tool)?>?\s*((?:list_files|search_code|read_file|find_symbol|callers|read_card)\b[^\n<]*)")
 # Native parameter names accepted for each positional argument.
 NATIVE_SLOTS = {
     "list_files": [("dir", "path", "directory")],
@@ -68,6 +73,7 @@ NATIVE_SLOTS = {
     "read_file": [("file", "path", "file_path", "filename"), ("start", "start_line"), ("end", "end_line")],
     "find_symbol": [("name", "symbol")],
     "callers": [("name", "symbol", "function")],
+    "read_card": [("name", "card", "topic", "file", "path")],
 }
 # <parameter=index.php> NEWLINE 251: a value written where the name should be
 VALUE_AS_NAME_RE = re.compile(r"(\S*[./]\S*)>\s*(?:\n(.*))?", re.DOTALL)
@@ -147,7 +153,8 @@ def parse_call(text: str) -> Call | None:
 
 
 class ProjectTools:
-    def __init__(self, root: Path, files: list[str]):
+    def __init__(self, root: Path, files: list[str], card: Callable[[str], str] | None = None):
+        self.card = card           # reads a card of the knowledge base, when there is one
         self.root = root
         self.files = files                  # relative paths shown to the model
         self._symbols: list[tuple[str, int, str, str]] | None = None
@@ -267,9 +274,12 @@ class ProjectTools:
             return f"Error: {call.error}"
         tool = {"list_files": (self.list_files, 0, 1), "search_code": (self.search_code, 1, 2),
                 "read_file": (self.read_file, 1, 3), "find_symbol": (self.find_symbol, 1, 1),
-                "callers": (self.callers, 1, 1)}.get(call.name)
+                "callers": (self.callers, 1, 1)}
+        if self.card:
+            tool["read_card"] = (self.card, 1, 1)
+        names, tool = ", ".join(tool), tool.get(call.name)
         if tool is None:
-            return f"Error: unknown tool {call.name!r}. Tools: list_files, search_code, read_file, find_symbol, callers."
+            return f"Error: unknown tool {call.name!r}. Tools: {names}."
         func, low, high = tool
         if not low <= len(call.args) <= high or (low and not call.args[0]):
             return f"Error: {call.name} takes {low} to {high} argument(s), got {len(call.args)}."

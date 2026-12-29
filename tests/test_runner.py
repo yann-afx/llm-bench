@@ -140,10 +140,12 @@ class RunBlindTask(unittest.TestCase):
     def tearDown(self):
         setattr(client, STREAM_FLAG, self.stream)
 
-    def run_with(self, answers: list[str], project: str) -> tuple[dict, FakeServer]:
+    def run_with(self, answers: list[str], project: str,
+                 base: dict | None = None) -> tuple[dict, FakeServer]:
         server = FakeServer(answers)
         try:
-            record = runner.run_task(self.t, "fake-model", server.url, retries=1, project=project)
+            record = runner.run_task(self.t, "fake-model", server.url, retries=1, project=project,
+                                     base=base)
         finally:
             server.close()
         return record, server
@@ -173,6 +175,32 @@ class RunBlindTask(unittest.TestCase):
         self.assertIn(f"{self.t.target}, lines 1-", output)
         self.assertIn(f"({runner.MAX_TOOL_CALLS - 1} tool call(s) left)", output)
         self.assertNotIn(self.t.target, server.requests[0]["messages"][1]["content"])
+
+    def test_knowledge_base_in_the_prompt_and_by_card(self):
+        base = {"files": {self.t.target: {"sha": "old", "summary": "Computes a total.",
+                                          "points": ["- rounds late"]}},
+                "topics": {name: {"text": f"About {name}.", "list": "old", "sources": {}}
+                           for name in ("architecture", "data")}}
+        calls = [f"```tool\nread_card {name}\n```" for name in ("data", self.t.target, "nothing")]
+        record, server = self.run_with([*calls, self.answer], "tools", base)
+        self.assertTrue(record["passed"])
+        self.assertIn("project-base", record["variant"])
+        system, user = (m["content"] for m in server.requests[0]["messages"])
+        self.assertIn("read_card NAME", system)
+        self.assertIn("(architecture, data)", system)
+        self.assertIn("About architecture.", user)
+        self.assertIn(f"## {self.t.target} (OUT OF DATE)\nComputes a total.", user)
+        self.assertNotIn("About data.", user)
+        self.assertTrue(user.rstrip().endswith(self.t.prompt.rstrip()))
+        outputs = [r["messages"][-1]["content"] for r in server.requests[1:4]]
+        self.assertIn("About data.", outputs[0])
+        self.assertIn("- rounds late", outputs[1])
+        self.assertIn("no such card: nothing", outputs[2])
+
+        # Without a base, neither the tool nor its help.
+        record, server = self.run_with([calls[0], self.answer], "tools")
+        self.assertNotIn("read_card", server.requests[0]["messages"][0]["content"])
+        self.assertIn("unknown tool", server.requests[1]["messages"][-1]["content"])
 
     def test_old_outputs_are_shortened_only_when_the_context_fills(self):
         class Tools:

@@ -84,6 +84,14 @@ def cmd_run(args) -> int:
                 "terminal (see the README, \"Model server\")").format(url=args.base_url),
               file=sys.stderr)
         return 1
+    base = None
+    if args.project_base:
+        path = Path(args.project_base).expanduser()
+        if args.project_view != "tools" or not path.is_file():
+            print(_("--project-base needs --project-view tools and an existing knowledge base"),
+                  file=sys.stderr)
+            return 1
+        base = json.loads(path.read_text())
     done_items: set[tuple[str, int]] = set()
     if args.resume:
         # Resume: same file, tasks already recorded are skipped.
@@ -133,7 +141,8 @@ def cmd_run(args) -> int:
                                   seed=args.seed + run, temperature=args.temperature,
                                   max_tokens=args.max_tokens, received_text=prog.receiver,
                                   recall=args.recall, with_handoff=args.handoff,
-                                  project=args.project_view, timeout=args.request_timeout)
+                                  project=args.project_view, timeout=args.request_timeout,
+                                  base=base)
             rec["run"] = run
             rec["record"] = hardware
             if args.sampling:
@@ -408,6 +417,9 @@ def main() -> int:
     p.add_argument("--project-view", choices=runner.PROJECT_VIEWS, default="tree",
                    help=_("blind tasks (mode files): tree = the list of the project's files, "
                           "full = every file in full, tools = search tools only"))
+    p.add_argument("--project-base", metavar="FILE.json",
+                   help=_("with --project-view tools: gives the project's knowledge base too "
+                          "(understanding/project_base.py)"))
     p.add_argument("--request-timeout", type=int, default=900, metavar="S",
                    help=_("seconds allowed per request to the model"))
     p.add_argument("--resume", metavar="RESULTS",

@@ -88,7 +88,9 @@ option, `--project-view`:
 - `tree`: the list of the project's files, without their content (the floor);
 - `full`: every file in full, before the instructions (needs a long context);
 - `tools`: nothing, but search tools (list_files, search_code, read_file, find_symbol,
-  callers; `benchlib/projecttools.py`), at most 12 calls per task.
+  callers; `benchlib/projecttools.py`), at most 12 calls per task. With
+  `--project-base FILE.json`, the model also gets the project's knowledge base (section 5):
+  the architecture card and one sentence per file, and a `read_card` tool for the others.
 
 The files shown are chosen in `fixture.toml`, above its `[[gates]]` tables:
 `project_ext = [".php", ".js"]` and `project_exclude = [".min.", "jquery"]`. The results

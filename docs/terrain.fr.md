@@ -96,6 +96,9 @@ voit du projet est une option du run, `--project-view` :
 - `full` : tous les fichiers en entier, avant la consigne (il faut un long contexte) ;
 - `tools` : rien, mais des outils de recherche (list_files, search_code, read_file,
   find_symbol, callers ; `benchlib/projecttools.py`), 12 appels au plus par tâche.
+  Avec `--project-base FICHIER.json`, le modèle reçoit aussi la base de connaissances du
+  projet (section 5) : la fiche d'architecture et une phrase par fichier, et un outil
+  `read_card` pour lire les autres fiches.
 
 Les fichiers montrés se choisissent dans `fixture.toml`, au-dessus de ses tables
 `[[gates]]` : `project_ext = [".php", ".js"]` et `project_exclude = [".min.", "jquery"]`. Les

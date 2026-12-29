@@ -60,6 +60,7 @@ OPTIONS = {
             "recall": ("--recall", "flag"),
             "handoff": ("--handoff", "flag"),
             "project_view": ("--project-view", "value"),
+            "project_base": ("--project-base", "value"),
             "request_timeout": ("--request-timeout", "value")},
     UNDERSTANDING: {**_COMMON,
                     "project": ("--project", "value"),
