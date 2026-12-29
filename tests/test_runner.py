@@ -189,6 +189,18 @@ class RunBlindTask(unittest.TestCase):
             cut = [m for m in messages if m["content"].endswith("[... older output shortened ...]")]
             self.assertEqual(len(cut), shortened)
 
+    def test_only_the_end_of_a_looping_turn_is_kept(self):
+        call = f"```tool\nread_file {self.t.target}\n```\n"
+        short, loop = "Let me look.\n" + call, call * 1000
+        record, server = self.run_with([short, loop, self.answer], "tools")
+        self.assertTrue(record["passed"])
+        self.assertEqual(len(record["tool_calls"]), 2)
+        sent = [m["content"] for m in server.requests[2]["messages"] if m["role"] == "assistant"]
+        self.assertEqual(sent[0], short.strip())
+        self.assertLess(len(sent[1]), runner.TOOL_TURN_KEPT + 100)
+        self.assertTrue(sent[1].startswith("[... beginning of this turn removed ...]"))
+        self.assertTrue(sent[1].endswith(call.strip()))
+
     def test_tool_budget_is_enforced(self):
         call = "```tool\nlist_files\n```"
         old = runner.MAX_TOOL_CALLS

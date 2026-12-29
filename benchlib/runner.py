@@ -69,6 +69,8 @@ TOOL_CONTEXT = 50000         # characters of the conversation above which old ou
                              # shortened: about 14k tokens, so that answers fit in 32k
 TOOL_OUTPUTS_KEPT = 4        # the last outputs always stay whole
 TOOL_OUTPUT_OLD = 1500       # characters kept of an older output
+TOOL_TURN_KEPT = 2000        # characters kept of a turn that calls a tool: a model that loops
+                             # on its calls until max_tokens would fill the context by itself
 SYSTEM_TOOLS = (
     "\n\nBefore answering, explore the project with tools: at most {calls} calls for "
     "the whole task.\n{help}\n\n"
@@ -403,6 +405,8 @@ class _Explorer:
                     edits.safe_path(call.args[0]) == self.target:
                 self.record["read_target"] = True
             output += f"\n\n({self.left()} tool call(s) left)"
+        if len(text) > TOOL_TURN_KEPT:        # the call that was run is the last one: keep the end
+            text = "[... beginning of this turn removed ...]\n" + text[-TOOL_TURN_KEPT:]
         size = sum(len(m["content"]) for m in messages) + len(text) + len(output)
         for i in self.outputs[:-(TOOL_OUTPUTS_KEPT - 1) or None]:
             if size <= TOOL_CONTEXT:
