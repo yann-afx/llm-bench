@@ -110,6 +110,13 @@ With a very long context, `--maps whole` gives the project's code itself instead
 first, and `--request-timeout 3600` leaves time to read it. Only PHP files are scored, unless the questions file starts with
 `score_all_files = true`.
 
+`understanding/project_base.py` stores an analysis of the project, written once by a model: one
+card per file (`build files`, any context size), then five cross-cutting cards (`build topics`:
+architecture, data, back end, front end, journeys), which need a context that holds the whole
+project. `status` lists the cards whose sources changed, and `build` rewrites only those. A
+model then answers from the cards with `evaluate.py --maps base --base FILE.json`. The cards of
+a private project are private too: keep them in its terrain.
+
 ## 6. Use it
 
 The terrain's tasks form a family named after it:

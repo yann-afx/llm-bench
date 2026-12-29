@@ -490,5 +490,11 @@
  "the solution does not change the target {target}": "la solution ne modifie pas la cible {target}",
  "blind tasks (mode files): tree = the list of the project's files, full = every file in full, tools = search tools only": "tâches aveugles (mode files) : tree = la liste des fichiers du projet, full = tous les fichiers en entier, tools = des outils de recherche seulement",
  "seconds allowed per request to the model": "secondes accordées à chaque requête au modèle",
- "seconds allowed per request (default: 900); reading a whole project can take minutes": "secondes accordées à chaque requête (défaut : 900) ; la lecture d'un projet entier peut prendre des minutes"
+ "seconds allowed per request (default: 900); reading a whole project can take minutes": "secondes accordées à chaque requête (défaut : 900) ; la lecture d'un projet entier peut prendre des minutes",
+ "knowledge base used by --maps base (project_base.py)": "base de connaissances utilisée par --maps base (project_base.py)",
+ "--maps base needs --base, an existing knowledge base": "--maps base demande --base, une base de connaissances existante",
+ "nothing to update": "rien à mettre à jour",
+ "{count} card(s) not written": "{count} fiche(s) non écrite(s)",
+ "base up to date": "base à jour",
+ "--model is required": "--model est obligatoire"
 }

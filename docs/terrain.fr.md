@@ -119,6 +119,14 @@ Avec un très long contexte, `--maps whole` donne le code même du projet au lie
 d'abord la taille, et `--request-timeout 3600` laisse le temps de le lire. Seuls les fichiers PHP
 sont notés, sauf si le fichier de questions commence par `score_all_files = true`.
 
+`understanding/project_base.py` garde une analyse du projet, écrite une fois par un modèle : une
+fiche par fichier (`build files`, quel que soit le contexte), puis cinq fiches transversales
+(`build topics` : architecture, données, serveur, navigateur, parcours), qui demandent un
+contexte où tient tout le projet. `status` liste les fiches dont les sources ont changé, et
+`build` ne réécrit que celles-là. Un modèle répond ensuite d'après les fiches avec
+`evaluate.py --maps base --base FICHIER.json`. Les fiches d'un projet privé sont privées aussi :
+gardez-les dans son terrain.
+
 ## 6. S'en servir
 
 Les tâches du terrain forment une famille qui porte son nom :

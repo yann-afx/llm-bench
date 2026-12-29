@@ -26,6 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import code_map  # noqa: E402  (same folder)
+import project_base  # noqa: E402  (same folder)
 from benchlib import client, profiles, record  # noqa: E402
 from benchlib.display import duration, count, pct, table  # noqa: E402
 from benchlib.console import ProgressReporter  # noqa: E402
@@ -56,6 +57,17 @@ SYSTEM_WHOLE = (
     "Copy the paths as they appear in the source, and cite only the files that answer the "
     "question."
 )
+SYSTEM_BASE = (
+    "You are an experienced PHP developer discovering a legacy project (in-house "
+    "framework, no Composer, no autoload). You are given a knowledge base of the project: "
+    "topics written by someone who read all the code, then the role of each file. Then "
+    "comes a question.\n"
+    "Explain your reasoning briefly, then end with a single line, in this exact format:\n"
+    "FILES: path/one.php, path/two.php\n"
+    "Copy the paths as they appear in the base, and cite only the files that answer the "
+    "question."
+)
+SYSTEMS = {"whole": SYSTEM_WHOLE, "base": SYSTEM_BASE}
 FILES_LINE = re.compile(r"^\W*FILES?\W*:\s*(.*)$", re.IGNORECASE | re.MULTILINE)
 READ_LINE = re.compile(r"^\W*READ\W*:\s*(.*)$", re.IGNORECASE | re.MULTILINE)
 
@@ -134,7 +146,7 @@ def load_questions(path: Path, known: list[str], filter_value: str | None) -> li
 
 
 def messages_for(map_text: str, question: str, level: str = "") -> list[dict]:
-    return [{"role": "system", "content": SYSTEM_WHOLE if level == "whole" else SYSTEM},
+    return [{"role": "system", "content": SYSTEMS.get(level, SYSTEM)},
             {"role": "user", "content": f"{map_text}\n\nQuestion: {question}"}]
 
 
@@ -182,6 +194,8 @@ def main() -> int:
     parser.add_argument("--maps", default="full,commented",
                         help=_("map levels to compare, among {levels}").format(
                             levels=", ".join(code_map.LEVELS)))
+    parser.add_argument("--base", type=Path, metavar="FILE.json",
+                        help=_("knowledge base used by --maps base (project_base.py)"))
     parser.add_argument("--question", help=_("ask only this question (id)"))
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--seed", type=int, default=1)
@@ -211,9 +225,11 @@ def main() -> int:
         parser.error(_("--project and --questions are required (except with --review)"))
     root = args.project.expanduser().resolve()
     levels = [n.strip() for n in args.maps.split(",")]
-    if any(n not in code_map.LEVELS for n in levels):
-        parser.error(_("--maps: possible levels are {levels}").format(
-            levels=", ".join(code_map.LEVELS)))
+    possible = (*code_map.LEVELS, "base")
+    if any(n not in possible for n in levels):
+        parser.error(_("--maps: possible levels are {levels}").format(levels=", ".join(possible)))
+    if "base" in levels and not (args.base and args.base.exists()):
+        parser.error(_("--maps base needs --base, an existing knowledge base"))
     known = known_files(root)
     all_files = tomllib.loads(args.questions.read_text()).get("score_all_files", False)
     if all_files:
@@ -222,8 +238,9 @@ def main() -> int:
     if not questions:
         print(_("no question to ask"), file=sys.stderr)
         return 1
-    code_maps = {n: code_map.code_map(root, n) for n in levels}
-    # Templates, scripts and SQL are only shown at the "whole" level. Unless the questions
+    code_maps = {n: project_base.render(project_base.load(args.base), root) if n == "base"
+                 else code_map.code_map(root, n) for n in levels}
+    # Templates, scripts and SQL are only shown at the "whole" and "base" levels. Unless the questions
     # say `score_all_files = true`, citing one is neither right nor wrong.
     not_scored = set() if all_files else set(code_map.names(code_map.whole_files(root), root)) - set(known)
 
@@ -328,7 +345,7 @@ def main() -> int:
                            + _("ERROR {error}").format(error=completion.error), error=True)
             else:
                 cited, format_ok = extract(completion.text, known)
-                scored = [c for c in cited if level != "whole" or c not in not_scored]
+                scored = [c for c in cited if level not in SYSTEMS or c not in not_scored]
                 rec |= score(q["expected"], scored, q.get("accepted", [])) | {
                     "cited": cited, "format_ok": format_ok, "answer": completion.text,
                     "reasoning": completion.reasoning}
