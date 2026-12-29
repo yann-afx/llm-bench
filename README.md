@@ -59,8 +59,9 @@ Per model and per family, the report gives: pass at the first answer, final pass
 attempts, share of blocks applied unchanged, generation and prompt-reading speeds, VRAM and
 RAM peaks, average time.
 
-Each task has a **hidden check** that tests the real behaviour. When it fails, the model only
-learns that it failed, never what it contains.
+Each task has a **hidden check** that tests the real behaviour. When it fails, the model
+learns that it failed, never what it contains. If PHP stopped with an error in the project's
+code, the model gets that error, as a developer would find it in the logs.
 
 ## Installation
 
@@ -191,7 +192,7 @@ a band under the list (F10: full screen), and the description of the current run
 4. `./bench.py selftest --task <id>`.
 
 A gate can carry `requires = ["binary"]` (ignored if the tool is missing) and
-`feedback = false` (its output is not sent back to the model).
+`feedback = false` (its output is not sent back to the model, apart from the PHP errors of the project's code).
 
 A task can declare `prerequisites = ["other-task"]`: the reference solution of those tasks is
 applied to the sandbox before starting. Useful when one fix assumes another, in another file.

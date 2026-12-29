@@ -199,7 +199,7 @@ en cours (F12).*
 4. `./bench.py selftest --task <id>`.
 
 Un gate peut porter `requires = ["binaire"]` (ignoré si l'outil manque) et
-`feedback = false` (sa sortie n'est pas renvoyée au modèle).
+`feedback = false` (sa sortie n'est pas renvoyée au modèle, sauf les erreurs PHP du code du projet).
 
 Une tâche peut déclarer `prerequisites = ["autre-tache"]` : la solution de référence de ces
 tâches est appliquée au bac à sable avant de commencer. Utile quand une correction en

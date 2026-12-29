@@ -9,7 +9,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import client, edits, gates, handoff, metrics, projecttools
+from . import client, edits, facts, gates, handoff, metrics, projecttools
 from .i18n import _
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -491,7 +491,8 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
              temperature: float = 0.15, max_tokens: int = 4096,
              received_text: client.Receiver | None = None, recall: bool = False,
              with_handoff: bool = False, project: str = "tree", timeout: int = 900,
-             base: dict | None = None, retry_help: bool = False) -> dict:
+             base: dict | None = None, retry_help: bool = False,
+             retry_facts: bool = False) -> dict:
     """`received_text` (optional) receives the model's output as it streams (see
     client.chat), and ("call", "attempt n/N") before each call.
 
@@ -501,6 +502,8 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
     `base`: knowledge base of the project (understanding/project_base.py), for "tools".
     `retry_help`: a correction that repeats an earlier answer is told so, and each
     correction of a blind task has at least RETRY_CALLS tool calls.
+    `retry_facts`: adds to each correction what the project says about the failure
+    (benchlib/facts.py).
     `timeout`: seconds allowed per request (reading a whole project can take minutes)."""
     sandbox = make_task_sandbox(task)
     target = sandbox / task.target
@@ -520,11 +523,12 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
     options = [name for name, active in (("recall", recall), ("handoff", with_handoff),
                                          (f"project-{project}", task.mode == "files"),
                                          ("project-base", task.mode == "files" and bool(base)),
-                                         ("retry-help", retry_help))
+                                         ("retry-help", retry_help), ("retry-facts", retry_facts))
                if active]
     if options:
         record["variant"] = options
     patterns: list[str] = []
+    cards_given: set[str] = set()
     sent: list[object] = []            # what each earlier attempt changed
     request_made: str | None = None    # trigger, if the last message asked for the handoff
     if task.mode == "files" and project == "tools":
@@ -611,6 +615,7 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                                      {"role": "user", "content": handoff.request(request_made)}]
                         continue
                     break
+                errors: list[str] = []         # PHP errors of the project's own code
                 if edit.content is None:
                     record["failure"] = "format"
                     feedback = f"Your answer is unusable: {edit.error}. Follow the format."
@@ -628,9 +633,26 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                         break
                     record["failure"] = next(r.name for r in results if r.status == "fail")
                     feedback = ("The checks failed:\n\n"
-                                + gates.feedback_text(results))
+                                + gates.feedback_text(results, fatal=True))
+                    errors = gates.php_errors("\n".join(r.output for r in results if r.status == "fail"))
+                    if errors:
+                        log["php_errors"] = errors
                 # The next answer applies to the original files: the tools must show those.
+                found: list[str] = []
+                if retry_facts:
+                    found = facts.excerpts(errors, lambda rel: (sandbox / rel).read_text(errors="replace")
+                                           if (sandbox / rel).is_file() else None)
                 put_back(sandbox, touched)
+                if retry_facts:
+                    tools = explorer.tools if explorer else projecttools.ProjectTools(
+                        sandbox, project_files(task.fixture, sandbox))
+                    found += facts.definitions(errors, tools)
+                    if tools.card:
+                        found += facts.cards([p for p, _line in facts.places(errors)] + sorted(edit.files),
+                                             tools.card, cards_given)
+                    if more := facts.text(found):
+                        log["facts"] = more
+                        feedback += f"\n\n{more}"
                 log["pattern"] = record["failure"]
                 record["attempt_log"].append(log)
                 patterns.append(record["failure"])

@@ -73,7 +73,7 @@ Pour chaque tâche :
    teste le **comportement** (appeler la fonction, charger la page, interroger la base), pas
    le texte du code, pour que toute solution correcte passe. Marquez-le `feedback = false`
    pour que le modèle ne voie pas sa sortie : il ne doit pas pouvoir ajuster sa réponse au
-   test.
+   test. Les erreurs PHP du code du projet lui sont quand même transmises.
 3. `solutions/<id>.txt` : la réponse de référence, au format que doit employer le modèle (le
    fichier entier dans un bloc de code pour `mode = "whole"`, des blocs SEARCH/REPLACE pour
    `mode = "blocks"`).
@@ -100,7 +100,9 @@ voit du projet est une option du run, `--project-view` :
   projet (section 5) : la fiche d'architecture et une phrase par fichier, et un outil
   `read_card` pour lire les autres fiches. Avec `--retry-help`, chaque correction a droit à
   4 appels au moins, même si le premier essai les a tous pris, et le modèle est prévenu
-  quand il renvoie les mêmes modifications.
+  quand il renvoie les mêmes modifications. Avec `--retry-facts`, il reçoit aussi le code
+  autour d'une erreur PHP, le fichier d'une classe manquante et ceux qui la chargent, les
+  vraies méthodes d'une classe, et les fiches des fichiers concernés.
 
 Les fichiers montrés se choisissent dans `fixture.toml`, au-dessus de ses tables
 `[[gates]]` : `project_ext = [".php", ".js"]` et `project_exclude = [".min.", "jquery"]`. Les

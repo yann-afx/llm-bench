@@ -68,7 +68,8 @@ For each task:
 2. `checks/<id>.<ext>`: a script that exits with 0 when the change is right. It tests the
    **behaviour** (call the function, load the page, query the database), not the text of the
    code, so that any correct solution passes. Mark it `feedback = false` so that the model
-   does not see its output: it must not be able to tune its answer to the test.
+   does not see its output: it must not be able to tune its answer to the test. PHP
+   errors in the project's code are still sent to it.
 3. `solutions/<id>.txt`: the reference answer, in the format the model must use (the whole
    file in a code block for `mode = "whole"`, SEARCH/REPLACE blocks for `mode = "blocks"`).
 4. `./bench.py selftest --task <id>`: the untouched code must **fail** the checks, and the
@@ -92,7 +93,9 @@ option, `--project-view`:
   `--project-base FILE.json`, the model also gets the project's knowledge base (section 5):
   the architecture card and one sentence per file, and a `read_card` tool for the others.
   With `--retry-help`, each correction has at least 4 calls, even when the first attempt used
-  them all, and the model is told when it sends the same changes again.
+  them all, and the model is told when it sends the same changes again. With `--retry-facts`,
+  it also gets the code around a PHP error, the file of a missing class and who loads it, the
+  real methods of a class, and the cards of the files involved.
 
 The files shown are chosen in `fixture.toml`, above its `[[gates]]` tables:
 `project_ext = [".php", ".js"]` and `project_exclude = [".min.", "jquery"]`. The results

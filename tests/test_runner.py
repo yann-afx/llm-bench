@@ -269,6 +269,27 @@ class RunBlindTask(unittest.TestCase):
             self.assertNotIn("wrong version", output)
 
 
+    def test_php_error_of_a_hidden_check_is_sent_and_facts_on_request(self):
+        # The hidden check alone: PHPStan would stop this answer first.
+        self.t = dataclasses.replace(self.t, gates=[g for g in self.t.gates if g.get("feedback") is False])
+        good = solution("legacy-total")
+        broken = f"{self.t.target}\n" + good.replace("return (int)", "$this->nothing(); return (int)")
+        for with_facts in (False, True):
+            with self.subTest(with_facts=with_facts):
+                record, server = self.run_with([broken, self.answer], "tools", retry_facts=with_facts)
+                self.assertTrue(record["passed"])
+                feedback = server.requests[1]["messages"][-1]["content"]
+                self.assertIn("nothing()", feedback)
+                self.assertIn(f" in {self.t.target} on line ", feedback)
+                self.assertNotIn("checks/", feedback)
+                self.assertTrue(record["attempt_log"][0]["php_errors"])
+                self.assertEqual("Facts from the project" in feedback, with_facts)
+                if with_facts:
+                    self.assertIn("retry-facts", record["variant"])
+                    self.assertRegex(feedback, r"(?m)^> \d+: .*\$this->nothing\(\)")
+                    self.assertIn("has no method nothing. Its methods: ", feedback)
+
+
 class Pattern(unittest.TestCase):
     def test_old_records_without_pattern(self):
         self.assertEqual(runner.pattern({"error": "x"}), "server")
