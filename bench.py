@@ -142,7 +142,7 @@ def cmd_run(args) -> int:
                                   max_tokens=args.max_tokens, received_text=prog.receiver,
                                   recall=args.recall, with_handoff=args.handoff,
                                   project=args.project_view, timeout=args.request_timeout,
-                                  base=base)
+                                  base=base, retry_help=args.retry_help)
             rec["run"] = run
             rec["record"] = hardware
             if args.sampling:
@@ -420,6 +420,9 @@ def main() -> int:
     p.add_argument("--project-base", metavar="FILE.json",
                    help=_("with --project-view tools: gives the project's knowledge base too "
                           "(understanding/project_base.py)"))
+    p.add_argument("--retry-help", action="store_true",
+                   help=_("corrections: tells the model when it repeats an earlier answer, and "
+                          "guarantees tool calls to each one (--project-view tools)"))
     p.add_argument("--request-timeout", type=int, default=900, metavar="S",
                    help=_("seconds allowed per request to the model"))
     p.add_argument("--resume", metavar="RESULTS",

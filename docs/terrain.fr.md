@@ -98,7 +98,9 @@ voit du projet est une option du run, `--project-view` :
   find_symbol, callers ; `benchlib/projecttools.py`), 12 appels au plus par tâche.
   Avec `--project-base FICHIER.json`, le modèle reçoit aussi la base de connaissances du
   projet (section 5) : la fiche d'architecture et une phrase par fichier, et un outil
-  `read_card` pour lire les autres fiches.
+  `read_card` pour lire les autres fiches. Avec `--retry-help`, chaque correction a droit à
+  4 appels au moins, même si le premier essai les a tous pris, et le modèle est prévenu
+  quand il renvoie les mêmes modifications.
 
 Les fichiers montrés se choisissent dans `fixture.toml`, au-dessus de ses tables
 `[[gates]]` : `project_ext = [".php", ".js"]` et `project_exclude = [".min.", "jquery"]`. Les

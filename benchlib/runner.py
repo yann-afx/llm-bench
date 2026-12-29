@@ -66,6 +66,7 @@ SYSTEM_FILES = (
 # files, every file in full, or nothing but search tools (benchlib/projecttools.py).
 PROJECT_VIEWS = ("tree", "full", "tools")
 MAX_TOOL_CALLS = 12          # per task, every attempt included
+RETRY_CALLS = 4              # calls guaranteed to each correction with --retry-help
 TOOL_CONTEXT = 50000         # characters of the conversation above which old outputs are
                              # shortened: about 14k tokens, so that answers fit in 32k
 TOOL_OUTPUTS_KEPT = 4        # the last outputs always stay whole
@@ -309,6 +310,15 @@ def build_prompt(task: Task, sandbox: Path, project: str = "tree",
             {"role": "user", "content": "\n\n".join(parts)}]
 
 
+def put_back(sandbox: Path, touched: dict[str, str | None]) -> None:
+    """Give the files changed by an earlier answer their original content again."""
+    for rel, old in touched.items():
+        if old is None:
+            (sandbox / rel).unlink(missing_ok=True)
+        else:
+            (sandbox / rel).write_text(old)
+
+
 def apply_answer(task: Task, sandbox: Path, original: str | None, answer: str,
                  touched: dict[str, str | None] | None = None) -> edits.EditResult:
     """Apply the model's answer. It always starts again from the original file.
@@ -318,11 +328,7 @@ def apply_answer(task: Task, sandbox: Path, original: str | None, answer: str,
     target = sandbox / task.target
     if task.mode == "files":
         touched = {} if touched is None else touched
-        for rel, old in touched.items():
-            if old is None:
-                (sandbox / rel).unlink(missing_ok=True)
-            else:
-                (sandbox / rel).write_text(old)
+        put_back(sandbox, touched)
 
         def read(rel: str) -> str | None:
             f = sandbox / rel
@@ -398,11 +404,35 @@ def _restart(task: Task, original: str | None, edit: edits.EditResult, recall: b
             f"this one:\n```\n{original or ''}```")
 
 
+def _changes(edit: edits.EditResult, answer: str) -> object:
+    """What an answer changes, to recognise the same answer sent twice: the resulting files,
+    or the edit blocks (failing that, the text) of an answer that could not be applied."""
+    if edit.content is not None:
+        return edit.content, edit.files
+    return edits.BLOCK_RE.findall(answer) or answer.strip()
+
+
+def _retry_help(same_as: int | None, explorer: "_Explorer | None") -> str:
+    """Added to the feedback of a failed attempt with --retry-help."""
+    parts = []
+    if same_as:
+        parts.append(f"Your changes are identical to those of attempt {same_as}, which had already "
+                     "failed: sending them again cannot work. Question what you assumed, and "
+                     "send different changes.")
+    if explorer:
+        explorer.grant(RETRY_CALLS)
+        parts.append(f"You have {explorer.left()} tool call(s) for this correction. Before "
+                     "answering, use them to check in the code what your changes rely on. The tools "
+                     "show the original files, without your changes.")
+    return "\n\n".join(parts)
+
+
 class _Explorer:
     """Tool phase of a blind task (--project-view tools): the model calls tools until it
     answers; the calls are counted over the whole task."""
 
     base_chars = 0         # size of the knowledge base in the prompt
+    extra = 0              # calls granted to corrections, beyond MAX_TOOL_CALLS
 
     def __init__(self, task: Task, sandbox: Path, record: dict, base: dict | None = None):
         self.tools = projecttools.ProjectTools(
@@ -418,7 +448,11 @@ class _Explorer:
         record["read_target"] = False
 
     def left(self) -> int:
-        return MAX_TOOL_CALLS - len(self.record["tool_calls"])
+        return MAX_TOOL_CALLS + self.extra - len(self.record["tool_calls"])
+
+    def grant(self, calls: int) -> None:
+        """Make sure that at least `calls` calls are left."""
+        self.extra += max(0, calls - self.left())
 
     def call_of(self, text: str) -> projecttools.Call | None:
         if edits.BLOCK_RE.search(text):
@@ -457,7 +491,7 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
              temperature: float = 0.15, max_tokens: int = 4096,
              received_text: client.Receiver | None = None, recall: bool = False,
              with_handoff: bool = False, project: str = "tree", timeout: int = 900,
-             base: dict | None = None) -> dict:
+             base: dict | None = None, retry_help: bool = False) -> dict:
     """`received_text` (optional) receives the model's output as it streams (see
     client.chat), and ("call", "attempt n/N") before each call.
 
@@ -465,6 +499,8 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
     `with_handoff`: see benchlib/handoff.py; same number of calls as a normal run.
     `project`: what a blind task (mode "files") shows of the project, see PROJECT_VIEWS.
     `base`: knowledge base of the project (understanding/project_base.py), for "tools".
+    `retry_help`: a correction that repeats an earlier answer is told so, and each
+    correction of a blind task has at least RETRY_CALLS tool calls.
     `timeout`: seconds allowed per request (reading a whole project can take minutes)."""
     sandbox = make_task_sandbox(task)
     target = sandbox / task.target
@@ -483,11 +519,13 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
     }
     options = [name for name, active in (("recall", recall), ("handoff", with_handoff),
                                          (f"project-{project}", task.mode == "files"),
-                                         ("project-base", task.mode == "files" and bool(base)))
+                                         ("project-base", task.mode == "files" and bool(base)),
+                                         ("retry-help", retry_help))
                if active]
     if options:
         record["variant"] = options
     patterns: list[str] = []
+    sent: list[object] = []            # what each earlier attempt changed
     request_made: str | None = None    # trigger, if the last message asked for the handoff
     if task.mode == "files" and project == "tools":
         explorer = _Explorer(task, sandbox, record, base)
@@ -517,7 +555,7 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                     explorer.answer(messages, completion.text, call, attempt)
                     if received_text is not None:
                         received_text("call", f"attempt {attempt}/{retries + 1}, "
-                                              f"tool call {MAX_TOOL_CALLS - explorer.left()}/{MAX_TOOL_CALLS}")
+                                              f"tool call {len(record['tool_calls'])}/{MAX_TOOL_CALLS + explorer.extra}")
                 if completion.error:
                     record["failure"] = "server"
                     record["attempt_log"].append({"error": completion.error, "pattern": "server",
@@ -550,6 +588,11 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                              "exact": edit.exact, "fuzzy": edit.fuzzy, "gates": {},
                              "answer": completion.text, "reasoning": completion.reasoning,
                              "gate_output": {}}
+                changes = _changes(edit, completion.text)
+                same_as = sent.index(changes) + 1 if changes in sent else None
+                sent.append(changes)
+                if same_as:
+                    log["same_as"] = same_as
                 if task.mode == "files":
                     # Did the model find the file the task is about?
                     log["files"] = sorted(edit.files)
@@ -586,6 +629,8 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                     record["failure"] = next(r.name for r in results if r.status == "fail")
                     feedback = ("The checks failed:\n\n"
                                 + gates.feedback_text(results))
+                # The next answer applies to the original files: the tools must show those.
+                put_back(sandbox, touched)
                 log["pattern"] = record["failure"]
                 record["attempt_log"].append(log)
                 patterns.append(record["failure"])
@@ -597,6 +642,8 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                                       "content": f"{feedback}\n\n{handoff.request(request_made)}"}]
                         continue
                 suffix = _restart(task, original, edit, recall)
+                if retry_help and (more := _retry_help(same_as, explorer)):
+                    suffix = f"{more}\n\n{suffix}"
                 messages += [{"role": "assistant", "content": completion.text},
                              {"role": "user", "content": f"{feedback}\n\n{suffix}"}]
         record["peak_vram_mb"] = sampler.peak_vram_mb

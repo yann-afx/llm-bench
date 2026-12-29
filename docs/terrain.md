@@ -91,6 +91,8 @@ option, `--project-view`:
   callers; `benchlib/projecttools.py`), at most 12 calls per task. With
   `--project-base FILE.json`, the model also gets the project's knowledge base (section 5):
   the architecture card and one sentence per file, and a `read_card` tool for the others.
+  With `--retry-help`, each correction has at least 4 calls, even when the first attempt used
+  them all, and the model is told when it sends the same changes again.
 
 The files shown are chosen in `fixture.toml`, above its `[[gates]]` tables:
 `project_ext = [".php", ".js"]` and `project_exclude = [".min.", "jquery"]`. The results

@@ -490,6 +490,7 @@
  "the solution does not change the target {target}": "la solution ne modifie pas la cible {target}",
  "blind tasks (mode files): tree = the list of the project's files, full = every file in full, tools = search tools only": "tâches aveugles (mode files) : tree = la liste des fichiers du projet, full = tous les fichiers en entier, tools = des outils de recherche seulement",
  "with --project-view tools: gives the project's knowledge base too (understanding/project_base.py)": "avec --project-view tools : donne aussi la base de connaissances du projet (understanding/project_base.py)",
+ "corrections: tells the model when it repeats an earlier answer, and guarantees tool calls to each one (--project-view tools)": "corrections : prévient le modèle quand il répète une réponse, et garantit des appels d'outils à chacune (--project-view tools)",
  "--project-base needs --project-view tools and an existing knowledge base": "--project-base demande --project-view tools et une base de connaissances existante",
  "seconds allowed per request to the model": "secondes accordées à chaque requête au modèle",
  "seconds allowed per request (default: 900); reading a whole project can take minutes": "secondes accordées à chaque requête (défaut : 900) ; la lecture d'un projet entier peut prendre des minutes",

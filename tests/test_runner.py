@@ -141,11 +141,11 @@ class RunBlindTask(unittest.TestCase):
         setattr(client, STREAM_FLAG, self.stream)
 
     def run_with(self, answers: list[str], project: str,
-                 base: dict | None = None) -> tuple[dict, FakeServer]:
+                 base: dict | None = None, **options) -> tuple[dict, FakeServer]:
         server = FakeServer(answers)
         try:
-            record = runner.run_task(self.t, "fake-model", server.url, retries=1, project=project,
-                                     base=base)
+            record = runner.run_task(self.t, "fake-model", server.url, project=project, base=base,
+                                     **{"retries": 1, **options})
         finally:
             server.close()
         return record, server
@@ -241,6 +241,32 @@ class RunBlindTask(unittest.TestCase):
         self.assertIn("No tool calls left", server.requests[2]["messages"][-1]["content"])
         # The third call is taken as the answer: unusable, then the retry passes.
         self.assertEqual([l["pattern"] for l in record["attempt_log"]], ["format", "passed"])
+
+
+    def test_retry_help_gives_calls_and_names_a_repeated_answer(self):
+        read = f"```tool\nread_file {self.t.target}\n```"
+        source = (self.t.fixture.path / self.t.target).read_text()
+        wrong = f"{self.t.target}\n```php\n<?php\n// wrong version\n```"
+        for help_on in (True, False):
+            with self.subTest(help_on=help_on), mock.patch.object(runner, "MAX_TOOL_CALLS", 1):
+                answers = [read, wrong, wrong, read, self.answer] if help_on else [read, wrong, wrong]
+                record, server = self.run_with(answers, "tools", retries=2 if help_on else 1,
+                                               retry_help=help_on)
+            first, second = (server.requests[i]["messages"][-1]["content"] for i in (2, 3)) \
+                if help_on else (server.requests[2]["messages"][-1]["content"], "")
+            self.assertEqual(record["attempt_log"][1]["same_as"], 1)
+            self.assertNotIn("identical", first)
+            if not help_on:
+                self.assertNotIn("for this correction", first)
+                continue
+            self.assertTrue(record["passed"])
+            self.assertIn("retry-help", record["variant"])
+            self.assertIn(f"{runner.RETRY_CALLS} tool call(s) for this correction", first)
+            self.assertIn("identical to those of attempt 1", second)
+            # The tools show the original file, not the failed version.
+            output = server.requests[4]["messages"][-1]["content"]
+            self.assertIn(source.splitlines()[2], output)
+            self.assertNotIn("wrong version", output)
 
 
 class Pattern(unittest.TestCase):
