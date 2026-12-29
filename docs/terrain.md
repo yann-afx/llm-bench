@@ -105,6 +105,10 @@ may ask to read a few files before answering:
   --questions terrains/myproject/understanding/questions-myproject.toml --model NAME
 ```
 
+With a very long context, `--maps whole` gives the project's code itself instead of a map
+(PHP, templates, scripts and SQL, without the usual libraries); `--preview` shows its size
+first, and `--request-timeout 3600` leaves time to read it.
+
 ## 6. Use it
 
 The terrain's tasks form a family named after it:

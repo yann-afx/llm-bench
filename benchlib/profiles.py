@@ -67,7 +67,8 @@ OPTIONS = {
                     "maps": ("--maps", "list"),
                     "reading": ("--reading", "value"),
                     "file_chars": ("--file-size", "value"),
-                    "question": ("--question", "value")},
+                    "question": ("--question", "value"),
+                    "request_timeout": ("--request-timeout", "value")},
 }
 META = {"description", "extends", "tool"}
 

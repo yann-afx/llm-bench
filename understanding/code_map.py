@@ -26,7 +26,11 @@ from benchlib.i18n import _  # noqa: E402
 # Ignored folders: tooling, dependencies, and third-party libraries copied into the project.
 EXCLUDED = {"vendor", "node_modules", ".svn", ".git", ".idea", "logs", "cache", "tmp", "PHPMailer"}
 EXTENSIONS = {".php", ".inc", ".phtml"}
-LEVELS = ("files", "compact", "full", "commented")
+LEVELS = ("files", "compact", "full", "commented", "whole")
+# "whole" is not a map: the code itself, with the templates, scripts and SQL around the
+# PHP, minus the usual front-end libraries. For models with a very long context.
+WHOLE_EXTENSIONS = EXTENSIONS | {".html", ".js", ".css", ".sql"}
+LIBRARY = re.compile(r"jquery|bootstrap|\.min\.", re.IGNORECASE)
 # Comments kept at the "commented" level: those in the first lines of the file, minus
 # decoration, authors, dates and e-mail addresses.
 HEADER_LINES = 40
@@ -139,12 +143,24 @@ def write(card: Card, level: str) -> str:
     return "\n".join(lines)
 
 
-def code_map(root: Path, level: str) -> str:
-    files = sorted(
+def project_files(root: Path, extensions: set[str]) -> list[Path]:
+    return sorted(
         f for f in root.rglob("*")
-        if f.is_file() and f.suffix.lower() in EXTENSIONS
+        if f.is_file() and f.suffix.lower() in extensions
         and not any(part in EXCLUDED for part in f.relative_to(root).parts)
     )
+
+
+def whole_files(root: Path) -> list[Path]:
+    return [f for f in project_files(root, WHOLE_EXTENSIONS) if not LIBRARY.search(f.name)]
+
+
+def code_map(root: Path, level: str) -> str:
+    if level == "whole":
+        return "\n\n".join(f"=== {f.relative_to(root)} ===\n"
+                           f"{f.read_text(encoding='utf-8', errors='replace')}"
+                           for f in whole_files(root)) + "\n"
+    files = project_files(root, EXTENSIONS)
     cards = [parse(root, f) for f in files]
     header = f"# Project map ({len(cards)} PHP files)\n"
     return header + "\n\n".join(write(f, level) for f in cards) + "\n"

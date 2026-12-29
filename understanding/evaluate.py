@@ -45,6 +45,17 @@ SYSTEM = (
     "Copy the paths as they appear in the map, and cite only the files that answer the "
     "question."
 )
+# At the "whole" level the model gets the code itself instead of a map.
+SYSTEM_WHOLE = (
+    "You are an experienced PHP developer discovering a legacy project (in-house "
+    "framework, no Composer, no autoload). You are given the full source of the project, "
+    "then a question.\n"
+    "Each file starts with a line \"=== path ===\".\n"
+    "Explain your reasoning briefly, then end with a single line, in this exact format:\n"
+    "FILES: path/one.php, path/two.php\n"
+    "Copy the paths as they appear in the source, and cite only the files that answer the "
+    "question."
+)
 FILES_LINE = re.compile(r"^\W*FILES?\W*:\s*(.*)$", re.IGNORECASE | re.MULTILINE)
 READ_LINE = re.compile(r"^\W*READ\W*:\s*(.*)$", re.IGNORECASE | re.MULTILINE)
 
@@ -122,8 +133,8 @@ def load_questions(path: Path, known: list[str], filter_value: str | None) -> li
     return questions
 
 
-def messages_for(map_text: str, question: str) -> list[dict]:
-    return [{"role": "system", "content": SYSTEM},
+def messages_for(map_text: str, question: str, level: str = "") -> list[dict]:
+    return [{"role": "system", "content": SYSTEM_WHOLE if level == "whole" else SYSTEM},
             {"role": "user", "content": f"{map_text}\n\nQuestion: {question}"}]
 
 
@@ -176,6 +187,9 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--temperature", type=float, default=0.15)
     parser.add_argument("--max-tokens", type=int, default=2048)
+    parser.add_argument("--request-timeout", type=int, default=900, metavar="S",
+                        help=_("seconds allowed per request (default: 900); reading a whole "
+                               "project can take minutes"))
     parser.add_argument("--sampling", choices=sorted(client.PROFILES),
                         help=_("sampling settings sent with every request (benchlib/client.py PROFILES)"))
     parser.add_argument("--resume", metavar="RESULTS",
@@ -206,15 +220,18 @@ def main() -> int:
         print(_("no question to ask"), file=sys.stderr)
         return 1
     code_maps = {n: code_map.code_map(root, n) for n in levels}
+    # Templates, scripts and SQL are only shown at the "whole" level and no question expects
+    # them: citing one is neither right nor wrong.
+    not_scored = {str(f.relative_to(root)) for f in code_map.whole_files(root)} - set(known)
 
     if args.preview:
         for n in levels:
-            msgs = messages_for(code_maps[n], questions[0]["question"])
+            msgs = messages_for(code_maps[n], questions[0]["question"], n)
             size = sum(len(m["content"]) for m in msgs)
             print(_("map \"{level}\": prompt of {size} characters ≈ {tokens} tokens").format(
                 level=n, size=size, tokens=f"{size / 3.5:.0f}"))
         print("\n" + _("--- full prompt, map \"{level}\" ---").format(level=levels[-1]))
-        for m in messages_for(code_maps[levels[-1]], questions[0]["question"]):
+        for m in messages_for(code_maps[levels[-1]], questions[0]["question"], levels[-1]):
             print(f"[{m['role']}]\n{m['content']}\n")
         return 0
     if args.sampling:
@@ -270,8 +287,9 @@ def main() -> int:
                 return client.chat(args.base_url, args.model, msgs,
                                    temperature=args.temperature,
                                    max_tokens=args.max_tokens, seed=args.seed + run,
+                                   timeout=args.request_timeout,
                                    received_text=prog.receiver)
-            msgs = messages_for(code_maps[level], q["question"])
+            msgs = messages_for(code_maps[level], q["question"], level)
             read, waiting = [], 0.0
             if args.reading:
                 msgs[-1]["content"] += "\n\n" + READING_INSTRUCTION.format(n=args.reading)
@@ -307,7 +325,8 @@ def main() -> int:
                            + _("ERROR {error}").format(error=completion.error), error=True)
             else:
                 cited, format_ok = extract(completion.text, known)
-                rec |= score(q["expected"], cited, q.get("accepted", [])) | {
+                scored = [c for c in cited if level != "whole" or c not in not_scored]
+                rec |= score(q["expected"], scored, q.get("accepted", [])) | {
                     "cited": cited, "format_ok": format_ok, "answer": completion.text,
                     "reasoning": completion.reasoning}
                 prog.write(f"[{run + 1}/{args.runs}] {level:9} {q['id']:26} "

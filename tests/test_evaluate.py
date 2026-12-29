@@ -72,6 +72,32 @@ class PauseAndResume(unittest.TestCase):
         self.assertIn("2 question(s) already asked", out.stdout)
         self.assertEqual(len(results.read_text().splitlines()), 2)
 
+    def test_whole_project_shows_the_code_and_does_not_score_templates(self):
+        project = Path(tempfile.mkdtemp())
+        (project / "a.php").write_text("<?php echo 'hello from a';")
+        (project / "page.html").write_text("<p>template</p>")
+        (project / "jquery.js").write_text("library")
+        self.questions = project / "questions.toml"
+        self.questions.write_text('[[question]]\nid = "a"\ntype = "location"\n'
+                                  'question = "Where?"\nexpected = ["a.php"]\n')
+        server = FakeServer(["ok", "FILES: a.php, page.html"])
+        try:
+            out = self.run_evaluate(server.url, ["--project", str(project), "--maps", "whole"], {})
+            sent = server.requests[1]["messages"]
+        finally:
+            server.close()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        results = Path(out.stdout.split("results: ")[1].split()[0])
+        self.addCleanup(lambda: results.parent.rmdir() if not any(results.parent.iterdir()) else None)
+        self.addCleanup(results.unlink)
+        self.assertIn("full source", sent[0]["content"])
+        self.assertIn("=== a.php ===\n<?php echo 'hello from a';", sent[1]["content"])
+        self.assertIn("=== page.html ===", sent[1]["content"])
+        self.assertNotIn("jquery", sent[1]["content"])
+        rec = json.loads(results.read_text())
+        self.assertEqual((rec["recall"], rec["precision"], rec["wrong"]), (1.0, 1.0, []))
+        self.assertEqual(rec["cited"], ["a.php", "page.html"])
+
 
 if __name__ == "__main__":
     unittest.main()
