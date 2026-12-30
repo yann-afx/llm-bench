@@ -132,6 +132,17 @@ project. `status` lists the cards whose sources changed, and `build` rewrites on
 model then answers from the cards with `evaluate.py --maps base --base FILE.json`. The cards of
 a private project are private too: keep them in its terrain.
 
+After a change of the code, `update` brings the cards up to date without a long context: it
+rewrites the cards of the changed files, then gives the model each cross-cutting card and what
+changed, and applies only the lines it asks to replace, delete or add. A change of comments or
+spaces asks the model nothing. An answer is refused when it names something the code does not
+contain, leaves a name the change removed, or drops what a line says of code the change does
+not touch. The model gets a second try: a line it would still lose is then left as it was, and
+any other fault leaves the card marked out of date. These checks do not judge the
+meaning of a sentence: read the changed lines from time to time (`FILE.history.jsonl` keeps
+them with the old ones), and `undo` takes back the last update. The code the cards describe is
+kept in `FILE.code.gz`, as private as the project.
+
 ## 6. Use it
 
 The terrain's tasks form a family named after it:

@@ -9,9 +9,14 @@ Two kinds of cards, in one JSON file:
 What the code says for certain (functions, tables, links between files) is extracted at
 each use, never asked of the model. Each card keeps the fingerprints of the files it comes
 from: `build` rewrites only the cards whose sources changed, `status` lists them.
+`update` brings everything up to date after a change without reading the project again: the
+cards of the changed files, then the lines of the topics that the change makes false (see
+base_update.py). It needs no long context.
 
     ./project_base.py build files  --project DIR --base FILE.json --model NAME
     ./project_base.py build topics --project DIR --base FILE.json --model LONG-CONTEXT-NAME
+    ./project_base.py update       --project DIR --base FILE.json --model NAME
+    ./project_base.py undo         --project DIR --base FILE.json     # the last update of the topics
     ./project_base.py status       --project DIR --base FILE.json
     ./project_base.py show         --project DIR --base FILE.json     # what a model receives
 
@@ -30,7 +35,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-import code_map  # noqa: E402  (same folder)
+import base_update  # noqa: E402  (same folder)
+import code_map  # noqa: E402
 from benchlib import client  # noqa: E402
 from benchlib.console import ProgressReporter  # noqa: E402
 from benchlib.display import duration  # noqa: E402
@@ -175,6 +181,154 @@ def stale_topics(base: dict, code: dict[str, str]) -> list[str]:
     return out
 
 
+def topics_to_update(base: dict, code: dict[str, str], store: base_update.Store) -> list[str]:
+    """Topics written before the last change of the code, cited files or not."""
+    out = []
+    for name, card in base["topics"].items():
+        old = store.code(card["state"]) if "state" in card else None
+        if name in TOPICS and old is not None and base_update.changed(old, code):
+            out.append(name)
+    return out
+
+
+def file_card(name: str, card: dict) -> str:
+    return "\n".join([f"## {name}", card["summary"], *card["points"]])
+
+
+def update_topics(args, base: dict, code: dict[str, str]) -> int:
+    """Corrects, in each topic, the lines that the change of the code makes false."""
+    store = base_update.Store(args.base)
+    outdated = stale_topics(base, code)
+    unknown = [n for n in TOPICS if n not in base["topics"] or
+               "state" not in base["topics"][n] and n in outdated]
+    for name in unknown:
+        print(_("{name}: the code it describes was not kept; run build topics").format(name=name))
+    for name, card in base["topics"].items():
+        if "state" not in card and name not in unknown:     # written before `update` existed
+            card["state"] = store.add(code, digest)
+    failed, todo = len(unknown), []
+    new_state = store.add(code, digest)
+    for name in [n for n in TOPICS if n in base["topics"] and n not in unknown]:
+        card = base["topics"][name]
+        old = store.code(card["state"])
+        if old is None:
+            failed += 1
+            print(_("{name}: the code it describes was not kept; run build topics").format(name=name))
+            continue
+        paths = base_update.changed(old, code)
+        diff = base_update.difference(old, code, paths)
+        if not paths:
+            follow(card, code, new_state)
+        elif len(diff) > base_update.MAX_DIFF:
+            failed += 1
+            print(_("{name}: the change is too big ({size} characters); run build topics").format(
+                name=name, size=len(diff)))
+        else:
+            todo.append((name, old, paths, diff))
+    save(args.base, base)
+    if not todo:
+        return 1 if failed else 0
+    new_words = base_update.words(code)
+    with ProgressReporter(len(todo), "cards", model=args.model) as prog:
+        if not prog.load(args.base_url, args.model):
+            return 1
+        for name, old, paths, diff in todo:
+            prog.step(name)
+            card, old_words = base["topics"][name], base_update.words(old)
+            lines, shown = base_update.numbered(card["text"])
+            cards = "\n\n".join(file_card(p, base["files"][p]) for p in paths
+                                if p in code and base["files"].get(p, {}).get("sha") == digest(code[p]))
+            messages = [{"role": "system", "content": base_update.SYSTEM_UPDATE},
+                        {"role": "user", "content": base_update.prompt(
+                            name, TOPICS[name], shown, lines, diff, cards, old_words - new_words)}]
+            text, ops, problems, tokens, wall, answers = None, [], [], 0, 0.0, []
+            removed = base_update.removed_words(diff)
+            for attempt in range(2):
+                done = client.chat(args.base_url, args.model, messages, max_tokens=args.max_tokens,
+                                   timeout=args.request_timeout, received_text=prog.receiver)
+                tokens, wall = tokens + (done.completion_tokens or 0), wall + done.wall_s
+                answers.append(done.text)
+                if done.error:
+                    problems = [done.error]
+                    break
+                asked = base_update.parse(done.text)
+                if done.finish_reason == "length" or asked is None:
+                    problems = ["the answer has neither NO CHANGE nor a readable operation"]
+                else:
+                    if attempt:             # asked twice: keeps the rest of the answer
+                        asked = base_update.without_losses(lines, asked, new_words, removed)
+                    text, ops, problems = base_update.apply(lines, asked)
+                    problems += base_update.check(ops, text, old_words, new_words,
+                                                  lambda line: named_files(code, line)[1])
+                    problems += base_update.losses(lines, ops, new_words, removed).values()
+                if not problems:
+                    break
+                messages += [{"role": "assistant", "content": done.text},
+                             {"role": "user", "content": "Your answer was not applied:\n- " +
+                              "\n- ".join(problems) + "\nAnswer again, whole, in the same format. The "
+                              "line numbers are those of the card as given."}]
+            stamp = {"model": args.model, "date": time.strftime("%Y-%m-%d %H:%M")}
+            remember(args.base, {"topic": name, "files": paths, **stamp, "operations": ops,
+                                 "applied": not problems, "problems": problems, "answers": answers,
+                                 **({} if problems else {"before": dict(card)})})
+            if problems:
+                failed += 1
+                prog.write(f"{name:15} FAILED {'; '.join(problems)}", error=True)
+            else:
+                follow(card, code, new_state)
+                if ops:
+                    cited, unknown_names = named_files(code, text)
+                    card.update(text=text, unknown=unknown_names, updated=stamp,
+                                sources={p: digest(code[p]) for p in cited},
+                                updates=card.get("updates", 0) + 1)
+                save(args.base, base)
+                prog.write(f"{name:15} {len(ops)} line(s) changed  {tokens} tokens  {duration(wall)}")
+                if card.get("updates", 0) >= base_update.MANY_UPDATES:
+                    prog.write(_("{name}: {count} updates since it was written; build topics would "
+                                 "start afresh").format(name=name, count=card["updates"]))
+            prog.advance()
+    print(_("{count} card(s) not written").format(count=failed) if failed else _("base up to date"))
+    return 1 if failed else 0
+
+
+def follow(card: dict, code: dict[str, str], state: dict[str, str]) -> None:
+    """The card is true of this code: its fingerprints move on, its text does not."""
+    card["state"], card["list"] = dict(state), digest("\n".join(code))
+    card["sources"] = {p: digest(code[p]) for p in card["sources"] if p in code}
+
+
+def history(base_path: Path) -> Path:
+    return base_path.with_suffix(".history.jsonl")
+
+
+def remember(base_path: Path, entry: dict) -> None:
+    with history(base_path).open("a") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def undo(args, base: dict) -> int:
+    """Puts back the topics as they were before the last update that changed or followed them."""
+    path = history(args.base)
+    entries = [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
+    applied = [e for e in entries if e["applied"]]
+    if not applied:
+        print(_("no update to undo"))
+        return 1
+    last, seen = [], set()
+    for e in reversed(applied):              # one update writes each topic once
+        if e["topic"] in seen or e["files"] != applied[-1]["files"]:
+            break
+        seen.add(e["topic"])
+        last.append(e)
+    for e in last:
+        base["topics"][e["topic"]] = e["before"]
+        entries.remove(e)
+    save(args.base, base)
+    path.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries))
+    print(_("put back: {names}").format(names=", ".join(sorted(seen))))
+    return 0
+
+
 def render(base: dict, root: Path, topics: tuple[str, ...] = tuple(TOPICS)) -> str:
     """The base as a model receives it: the topics asked for, then one entry per file."""
     code = sources(root)
@@ -250,6 +404,7 @@ def build(args, base: dict, root: Path, code: dict[str, str]) -> int:
         print(_("nothing to update"))
         return 0
     out_links, failed = links(code), 0
+    store = base_update.Store(args.base)
     whole = code_map.code_map(root, "whole") if args.kind == "topics" else ""
     with ProgressReporter(len(todo), "cards", model=args.model) as prog:
         if not prog.load(args.base_url, args.model):
@@ -276,7 +431,7 @@ def build(args, base: dict, root: Path, code: dict[str, str]) -> int:
                 cited, unknown = named_files(code, done.text)
                 card = {"list": digest("\n".join(code)),
                         "sources": {p: digest(code[p]) for p in cited},
-                        "unknown": unknown,
+                        "unknown": unknown, "state": store.add(code, digest),
                         "text": done.text.strip(), **stamp}
                 base["topics"][name] = card
             if card:
@@ -294,7 +449,7 @@ def build(args, base: dict, root: Path, code: dict[str, str]) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=("build", "status", "show"))
+    parser.add_argument("action", choices=("build", "update", "undo", "status", "show"))
     parser.add_argument("kind", choices=("files", "topics"), nargs="?", default="files")
     parser.add_argument("--project", type=Path, required=True)
     parser.add_argument("--base", type=Path, required=True)
@@ -311,13 +466,27 @@ def main() -> int:
     if args.action == "status":
         for p in stale_files(base, code):
             print(f"file   {p}")
-        for t in stale_topics(base, code):
+        waiting = topics_to_update(base, code, base_update.Store(args.base))
+        for t in [n for n in TOPICS if n in waiting or n in stale_topics(base, code)]:
             print(f"topic  {t}")
         return 0
+    if args.action == "undo":
+        return undo(args, base)
     if not args.model:
         parser.error(_("--model is required"))
     client.PROFILE.update(client.PROFILES["neutral"])
-    return build(args, base, root, code)
+    if args.action == "build":
+        return build(args, base, root, code)
+    store = base_update.Store(args.base)
+    for path in stale_files(base, code):     # only comments or spaces changed: same card
+        card = base["files"].get(path)
+        before = store.texts.get(card["sha"]) if card else None
+        if before is not None and not base_update.changed({path: before}, {path: code[path]}):
+            card["sha"] = digest(code[path])
+    save(args.base, base)
+    args.kind = "files"
+    failed = build(args, base, root, code)
+    return update_topics(args, base, code) or failed
 
 
 if __name__ == "__main__":

@@ -503,5 +503,10 @@
  "nothing to update": "rien à mettre à jour",
  "{count} card(s) not written": "{count} fiche(s) non écrite(s)",
  "base up to date": "base à jour",
- "--model is required": "--model est obligatoire"
+ "--model is required": "--model est obligatoire",
+ "{name}: the code it describes was not kept; run build topics": "{name} : le code qu'elle décrit n'a pas été gardé ; lancer build topics",
+ "{name}: the change is too big ({size} characters); run build topics": "{name} : le changement est trop gros ({size} caractères) ; lancer build topics",
+ "{name}: {count} updates since it was written; build topics would start afresh": "{name} : {count} mises à jour depuis son écriture ; build topics repartirait de zéro",
+ "no update to undo": "aucune mise à jour à annuler",
+ "put back: {names}": "remises en place : {names}"
 }

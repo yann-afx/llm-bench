@@ -143,6 +143,18 @@ contexte où tient tout le projet. `status` liste les fiches dont les sources on
 `evaluate.py --maps base --base FICHIER.json`. Les fiches d'un projet privé sont privées aussi :
 gardez-les dans son terrain.
 
+Après un changement du code, `update` remet les fiches à jour sans long contexte : il réécrit
+les fiches des fichiers changés, puis donne au modèle chaque fiche transversale et ce qui a
+changé, et n'applique que les lignes qu'il demande de remplacer, supprimer ou ajouter. Un
+changement de commentaires ou d'espaces ne demande rien au modèle. Une réponse est refusée si
+elle nomme quelque chose que le code ne contient pas, laisse un nom que le changement a
+supprimé, ou perd ce qu'une ligne dit d'un code que le changement ne touche pas. Le modèle a
+droit à un second essai : une ligne qu'il perdrait encore est alors laissée telle quelle, et
+toute autre faute laisse la fiche marquée périmée. Ces contrôles ne jugent pas le sens d'une phrase :
+relisez de temps en temps les lignes changées (`FICHIER.history.jsonl` les garde avec les
+anciennes) ; `undo` annule la dernière mise à jour. Le code que décrivent les fiches est gardé
+dans `FICHIER.code.gz`, aussi privé que le projet.
+
 ## 6. S'en servir
 
 Les tâches du terrain forment une famille qui porte son nom :
