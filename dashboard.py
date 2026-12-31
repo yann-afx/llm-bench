@@ -1517,6 +1517,9 @@ class Dashboard(App):
         # Tokens/s: tokens received during the last second, all jobs together.
         total = 0
         for t in self.jobs.items:
+            if t.stream.measured is not None:   # text sent whole: its arrival is no speed
+                self._n_stream[t.id] = 0
+                continue
             n = t.stream.n
             before = self._n_stream.get(t.id, 0)
             total += n - before if n >= before else n      # new call: counter reset to 0

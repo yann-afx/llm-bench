@@ -883,11 +883,21 @@ def calls_of(log: Path) -> Path:
     return log.with_suffix(".calls.jsonl")
 
 
-def new_call(t: Job, caption: str) -> None:
+def measured_of(d: dict) -> tuple[int, float | None] | None:
+    """Optional "tokens" and "seconds" of a call whose text is sent whole; None without them."""
+    try:
+        if d.get("tokens") is None:
+            return None
+        return max(0, int(d["tokens"])), float(d["seconds"]) if d.get("seconds") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def new_call(t: Job, caption: str, measured: tuple[int, float | None] | None = None) -> None:
     """A call begins: the previous one is written, a new one takes its place."""
     finish_call(t)
     f = Stream(keep_chars=CALL_KEEP)
-    f.new_call(caption)
+    f.new_call(caption, measured)
     f.time_of_day = time.time()
     opened = [e for e in t.steps if e.opened]
     f.step = max(opened, key=lambda e: (e.level, e.start or 0)) if opened else None
@@ -908,6 +918,8 @@ def finish_call(t: Job) -> None:
            "generation_s": (f.last - f.first) if f.first is not None else None,
            "step_start": f.step.start if f.step is not None else None,
            "chunks": [list(m) for m in f.chunks]}
+    if f.measured:
+        rec["tokens"], rec["seconds"] = f.measured
     try:
         with calls_of(t.log).open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -947,6 +959,7 @@ def load_calls(t: Job) -> None:
                            d.get("prompt_s"), d.get("generation_s"), d.get("time"))
         except (json.JSONDecodeError, TypeError, ValueError):
             continue
+        f.measured = measured_of(d)
         f.step = by_start.get(d.get("step_start"))
         calls.append(f)
     if not calls:
@@ -1139,7 +1152,7 @@ def apply(t: Job, e: dict) -> None:
     elif kind == "measure":
         t.tracking.start_measure()
     elif kind == "call":
-        new_call(t, str(e.get("title", "")))
+        new_call(t, str(e.get("title", "")), measured_of(e))
     elif kind == "stream":
         t.stream.add(e.get("kind", "answer"), e.get("text", ""))
 

@@ -280,7 +280,7 @@ a job cancelled while waiting has none.
 | `<id>.times` | the time (epoch, 0.1 s) each line of the log was received, one per line |
 | `<id>.infos.json` | what the tool announced: `model`, `total`, `unit`, `done`; `resume` (resume command) for a paused job, `resumed_by` once resumed |
 | `<id>.steps.jsonl` | one line per step, rewritten at each change: `label`, `level` (0 = top level), `start`, `end` (epoch), `line`, `end_line` (lines of the log it covers), `state`, `detail`. `bench.py` makes one step per task, named `[pass/passes] <task>` |
-| `<id>.stream.jsonl` | one line per model call, written when the call ends: `title`, `time`, `n` (tokens), `prompt_s`, `generation_s`, `step_start`, `chunks` (list of `[kind, text]`, kind `reasoning` or `answer`; up to 200 000 characters per call) |
+| `<id>.calls.jsonl` | one line per model call, written when the call ends: `title`, `time`, `n` (tokens), `prompt_s`, `generation_s`, `step_start`, `tokens` and `seconds` when the tool gave them, `chunks` (list of `[kind, text]`, kind `reasoning` or `answer`; up to 200 000 characters per call) |
 | `<id>.stop` | present while a pause is requested |
 
 Step states: `waiting` (announced, not started), `running`, `done`, `failed`, `stopped`,
@@ -288,7 +288,7 @@ Step states: `waiting` (announced, not started), `running`, `done`, `failed`, `s
 happen).
 
 The dashboard keeps the last 20 000 lines of a running job in memory; the log on disk is
-complete. A job without `stream.jsonl` shows the model calls your local extensions give for it
+complete. A job without `calls.jsonl` shows the model calls your local extensions give for it
 (`CALLS`), if any.
 
 ## Files of the queue
@@ -335,7 +335,7 @@ events.
 | `step_end` | `state` (`done`, `failed` or `stopped`; default `done`), `detail` (short, e.g. `3/4 checks`), `level` (optional) | closes a step |
 | `advance` | `done` (int, the total done, not an increment) | progress |
 | `measure` | | the model is loaded: time estimates start from here, so the loading time does not count in the average |
-| `call` | `title` | a model call starts: a new page in the "model output" tab |
+| `call` | `title`, `tokens` and `seconds` (optional) | a model call starts: a new page in the "model output" tab. A tool that sends the text whole, once the call is over, gives the `tokens` generated and the `seconds` it took: these are shown instead of what is counted on arrival, and the "Generation" chart ignores the page. `tokens` 0: a page that is not a model's text, shown without figures |
 | `stream` | `kind` (`reasoning` or `answer`), `text` | a piece of the model's output, shown live |
 | `resume` | `command` | the tool stops on a pause request; this shell command resumes it (saved to `infos.json`) |
 | `end` | | end of the progress (informative) |

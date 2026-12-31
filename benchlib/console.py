@@ -43,6 +43,7 @@ except ImportError:  # rich is optional
     Progress = None
 
 STREAM_LINES = 8          # height of the model output area
+MIN_SPEED_S = 0.2         # shorter than this, the text came in one go: no speed to measure
 STREAM_KEEP = 4000        # characters kept for the area (the end of the answer)
 
 
@@ -61,14 +62,17 @@ class Stream:
         self.chunks: list[tuple[str, str]] = []   # (kind, text), consecutive kinds merged
         self.n = 0
         self.start = self.first = self.last = None
+        # Text sent whole after the call: the tool's own figures replace what is counted on
+        # arrival (tokens; seconds, or None). tokens 0: not a model's text, no figure shown.
+        self.measured: tuple[int, float | None] | None = None
         self.visible = False
         # Dashboard: the call is kept with the others once finished.
         self.done = False
         self.time_of_day: float | None = None      # start of the call (time.time)
         self.step = None                     # dashboard step open at its start
 
-    def new_call(self, caption: str) -> None:
-        self.caption, self.chunks, self.n = caption, [], 0
+    def new_call(self, caption: str, measured: tuple[int, float | None] | None = None) -> None:
+        self.caption, self.chunks, self.n, self.measured = caption, [], 0, measured
         self.start, self.first, self.last = time.monotonic(), None, None
         self.visible = True
 
@@ -95,7 +99,10 @@ class Stream:
         self.chunks = chunks   # replaced as a whole: safe to read from the display
 
     def speed(self) -> float | None:
-        if self.n < 2 or self.first is None or self.last <= self.first:
+        if self.measured:
+            tokens, seconds = self.measured
+            return tokens / seconds if tokens and seconds else None
+        if self.n < 2 or self.first is None or self.last - self.first < MIN_SPEED_S:
             return None
         return (self.n - 1) / (self.last - self.first)
 
@@ -103,8 +110,9 @@ class Stream:
         pieces = [self.caption] if self.caption else []
         if self.first is None and self.start is not None and not self.done:
             pieces.append(_("reading the prompt… {duration}").format(duration=duration(time.monotonic() - self.start)))
-        else:
-            pieces.append(_("{count} tokens").format(count=count(self.n)))
+        elif self.measured is None or self.measured[0]:
+            n = self.measured[0] if self.measured else self.n
+            pieces.append(_("{count} tokens").format(count=count(n)))
             v = self.speed()
             if v:
                 pieces.append(_("{speed} tok/s").format(speed=count(v)))

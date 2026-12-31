@@ -139,5 +139,43 @@ class Extensions(unittest.TestCase):
         self.assertEqual(jobs.resume_command(t), "./mytool.py --next")
 
 
+
+class OutputSentWhole(unittest.TestCase):
+    """A tool that sends a text after the call: the dashboard must not invent a speed."""
+
+    def job(self, folder: str, *events) -> jobs.Job:
+        t = jobs.Job(id="x", command="./tool.py", gpu=False, log=Path(folder) / "x.log")
+        for e in events:
+            jobs.apply(t, e)
+        return t
+
+    def pieces(self):
+        return [{"t": "stream", "kind": "answer", "text": "abc "}] * 3
+
+    def test_text_in_one_go_has_no_speed(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = self.job(d, {"t": "call", "title": "a"}, *self.pieces())
+            self.assertIsNone(t.stream.speed())
+            self.assertNotIn("tok/s", t.stream.header())
+
+    def test_live_text_keeps_its_speed(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = self.job(d, {"t": "call", "title": "a"}, *self.pieces())
+            t.stream.first, t.stream.last, t.stream.n = 10.0, 12.0, 101
+            self.assertEqual(t.stream.speed(), 50)
+
+    def test_figures_of_the_tool_shown_and_read_back(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = self.job(d, {"t": "call", "title": "a", "tokens": 400, "seconds": 8}, *self.pieces(),
+                         {"t": "call", "title": "b", "tokens": 0}, *self.pieces())
+            jobs.finish_call(t)
+            again = jobs.Job(id="x", command="./tool.py", gpu=False, log=t.log)
+            jobs.load_calls(again)
+            for calls in (t.calls, again.calls):
+                self.assertEqual(calls[0].speed(), 50)
+                self.assertIn("400", calls[0].header())
+                self.assertEqual(calls[1].header(), "b")
+
+
 if __name__ == "__main__":
     unittest.main()
