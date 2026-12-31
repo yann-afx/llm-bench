@@ -424,7 +424,7 @@ class JobItem(ListItem):
             "command": command,
             "start": Text(short_time(t.start), style="dim"),
             "duration": Text(duration(t.duration()) if t.duration() is not None else "", style="dim"),
-            "progress": progress_of(t),
+            "progress": progress_of(t, self.app.column_width("progress")),
             "model": Text(model_of(t), style=p["accent"]),
             "result": Text(result_of(t, rank),
                              style=p["error"] if t.state == FAILED else "dim"),
@@ -437,12 +437,15 @@ class JobItem(ListItem):
 
 # --- "table" layout: one line per job, in columns -----------------------------------------
 
-# (key, title, width); width 0: the command takes the rest, up to COMMAND_MAX; beyond,
-# the free space goes to the result.
+# (key, title, width); width 0: the command takes the rest, up to COMMAND_MAX; beyond, the
+# free space goes to the columns of WIDER, then to the command again.
 COLUMNS = [("state", "", 1), ("command", _("Command"), 0), ("start", _("Start"), 11),
-           ("duration", _("Duration"), 11), ("progress", _("Progress"), 12),
-           ("model", _("Model(s)"), 30), ("result", _("Result"), 26), ("origin", _("Origin"), 7)]
+           ("duration", _("Duration"), 11), ("progress", _("Progress"), 18),
+           ("model", _("Model(s)"), 30), ("result", _("Result"), 20), ("origin", _("Origin"), 7)]
 COMMAND_MAX = 64
+# On a wide screen, in this order: whole model names (40 characters and more), a longer
+# progress bar beside counts such as 12345/12345, then a little more of the result.
+WIDER = (("model", 44), ("progress", 26), ("result", 38))
 # Columns removed, in this order, when the command has no room left.
 OPTIONAL_COLUMNS = ("origin", "model", "progress", "start", "result")
 COMMAND_WIDTH = 46   # the task name stays readable
@@ -459,11 +462,16 @@ def widths(total: int) -> list[tuple[str, str, int]]:
             break
         cols = [c for c in cols if c[0] != key]
     rest = max(10, total - fixed())
-    if not any(c[0] == "result" for c in cols):
-        return [(c, t, l or rest) for c, t, l in cols]
-    command = min(rest, COMMAND_MAX)
-    return [(c, t, (l or command) + (rest - command if c == "result" else 0))
-            for c, t, l in cols]
+    sizes = {c: l for c, _t, l in cols}
+    sizes["command"] = min(rest, COMMAND_MAX)
+    rest -= sizes["command"]
+    for key, most in WIDER:
+        if key in sizes:
+            more = min(rest, most - sizes[key])
+            sizes[key] += more
+            rest -= more
+    sizes["command"] += rest
+    return [(c, t, sizes[c]) for c, t, _l in cols]
 
 
 def table_row(cells: dict, cols: list[tuple[str, str, int]]) -> Text:
@@ -502,7 +510,13 @@ def bar(finished: int, total: int, width: int = 6) -> str:
     return "▰" * full + "▱" * (width - full)
 
 
-def progress_of(t: Job) -> Text:
+def bar_and_count(finished: int, total: int, width: int) -> Text:
+    """The count always whole; the bar takes what is left of the column (6 blocks or more)."""
+    count = f" {finished}/{total}"
+    return Text(bar(finished, total, max(6, width - len(count))) + count)
+
+
+def progress_of(t: Job, width: int = 0) -> Text:
     """Tasks done/planned (announced by the script), otherwise steps."""
     s = t.tracking
     finished, total = (s.finished, s.total) if s is not None and s.total else \
@@ -514,7 +528,7 @@ def progress_of(t: Job) -> Text:
         return Text("")
     # The estimated remainder is not here (narrow column): it is in the list title, for
     # the whole queue.
-    return Text(bar(finished, total) + f" {finished}/{total}")
+    return bar_and_count(finished, total, width)
 
 
 def result_of(t: Job, rank: int | None = None) -> str:
@@ -623,7 +637,7 @@ class BatchItem(ListItem):
             "command": command,
             "start": Text(short_time(min(starts) if starts else None), style="dim"),
             "duration": Text(duration(elapsed) if elapsed is not None else "", style="dim"),
-            "progress": Text(bar(done_jobs, len(m)) + f" {done_jobs}/{len(m)}"),
+            "progress": bar_and_count(done_jobs, len(m), self.app.column_width("progress")),
             "model": Text(", ".join(models), style=p["accent"]),
             "result": Text(_("{done}/{total} succeeded").format(done=done_jobs, total=len(m)),
                              style=p["error"] if state == FAILED else "dim"),
@@ -987,8 +1001,11 @@ class Dashboard(App):
             width = 0
         width = width if width > 20 else 140
         if getattr(self, "_cols_key", None) != width:
-            self._key_cols, self._cols = width, widths(width)
+            self._cols_key, self._cols = width, widths(width)
         return self._cols
+
+    def column_width(self, key: str) -> int:
+        return next((l for c, _t, l in self.columns() if c == key), 0)
 
     def _update_headers(self) -> None:
         if self.layout_name != "table":
