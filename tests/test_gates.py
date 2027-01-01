@@ -23,11 +23,14 @@ class RunGates(unittest.TestCase):
         self.assertEqual(res[1].output, "broken")
         self.assertFalse(gates.all_pass(res))
 
-    def test_missing_binary_is_skipped_not_failed(self):
+    def test_missing_binary_is_skipped_and_does_not_pass(self):
         res = gates.run_gates([{"name": "a", "cmd": "false", "requires": ["no-such-binary-xyz"]}],
                               self.cwd, {})
         self.assertEqual(res[0].status, "skipped")
-        self.assertTrue(gates.all_pass(res))
+        self.assertFalse(gates.all_pass(res))
+
+    def test_empty_gate_list_does_not_pass(self):
+        self.assertFalse(gates.all_pass([]))
 
     def test_substitutions_are_shell_quoted(self):
         res = gates.run_gates([{"name": "a", "cmd": "test {target} = 'a b.php'"}],

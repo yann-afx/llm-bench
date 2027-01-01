@@ -733,16 +733,31 @@ def run_task(task: Task, model: str, base_url: str, *, retries: int = 2, seed: i
                     log["gates"] = {r.name: r.status for r in results}
                     log["gate_output"] = {r.name: r.output for r in results
                                           if r.status == "fail"}
-                    if gates.all_pass(results):
+                    ok = gates.all_pass(results)
+                    if ok and not (task.mode == "files" and task.target
+                                   and task.target not in edit.files):
                         record["passed"] = True
                         record["first_pass"] = attempt == 1
                         record["failure"] = None
                         log["pattern"] = "passed"
                         record["attempt_log"].append(log)
                         break
-                    record["failure"] = next(r.name for r in results if r.status == "fail")
-                    feedback = ("The checks failed:\n\n"
-                                + gates.feedback_text(results))
+                    if ok:
+                        # Blind task: the checks pass but the answer did not change the
+                        # target file. The task is about that file: it does not count.
+                        record["failure"] = "target"
+                        feedback = (f"The checks pass, but your answer did not change the target "
+                                    f"file `{task.target}`. This task is about that file: find it "
+                                    "and change it.")
+                    else:
+                        bad = next(r for r in results if r.status != "pass")
+                        record["failure"] = bad.name
+                        if bad.status == "skipped":
+                            feedback = (f"The check `{bad.name}` could not run: {bad.output}. "
+                                        "This is a bench problem, not your answer.")
+                        else:
+                            feedback = ("The checks failed:\n\n"
+                                        + gates.feedback_text(results))
                     errors = gates.php_errors("\n".join(r.output for r in results if r.status == "fail"))
                     if errors:
                         log["php_errors"] = errors
@@ -814,11 +829,9 @@ def selftest_task(task: Task) -> tuple[bool, str]:
             return False, _("the solution's blocks do not apply verbatim")
         after = gates.run_gates(task.gates, sandbox, subst_for(task))
         if not gates.all_pass(after):
-            failed = next(r for r in after if r.status == "fail")
-            return False, _("the solution fails \"{name}\":\n{output}").format(
-                name=failed.name, output=failed.output)
-        skipped = [r.name for r in after if r.status == "skipped"]
-        note = " " + _("(skipped: {names})").format(names=", ".join(skipped)) if skipped else ""
-        return True, "ok" + note
+            bad = next(r for r in after if r.status != "pass")
+            return False, _("the solution does not pass \"{name}\" ({status}):\n{output}").format(
+                name=bad.name, status=bad.status, output=bad.output)
+        return True, "ok"
     finally:
         drop_sandbox(sandbox)

@@ -165,6 +165,16 @@ class RunBlindTask(unittest.TestCase):
         record, _ = self.run_with([solution("legacy-total"), self.answer], "tree")
         self.assertEqual([l["pattern"] for l in record["attempt_log"]], ["format", "passed"])
 
+    def test_checks_pass_but_target_untouched_does_not_count(self):
+        # A blind task whose checks pass anyway (cmd true): an answer that changes
+        # another file must not count as a success.
+        self.t = dataclasses.replace(self.t, gates=[{"name": "g", "cmd": "true"}])
+        answer = "autre.php\n```php\n<?php echo 1;\n```"
+        record, server = self.run_with([answer, answer], "tree")
+        self.assertFalse(record["passed"])
+        self.assertEqual(record["failure"], "target")
+        self.assertIn("did not change the target", server.requests[1]["messages"][-1]["content"])
+
     def test_tools_then_answer(self):
         call = f"Let me look.\n```tool\nread_file {self.t.target}\n```"
         record, server = self.run_with([call, self.answer], "tools")

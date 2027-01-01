@@ -62,7 +62,10 @@ def run_gates(gates: list[dict], cwd: Path, subst: dict[str, str]) -> list[GateR
 
 
 def all_pass(results: list[GateResult]) -> bool:
-    return all(r.status != "fail" for r in results)
+    """True only when every gate ran and passed. A skipped gate (required binary
+    missing) or an empty list is NOT a pass: a task must never succeed without its
+    checks actually running."""
+    return bool(results) and all(r.status == "pass" for r in results)
 
 
 # PHP error in the output of a hidden check: "PHP Fatal error:  message in path:line" (or
