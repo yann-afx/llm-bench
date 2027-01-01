@@ -1149,6 +1149,8 @@ def apply(t: Job, e: dict) -> None:
         t.tracking.mark_step(e.get("label", ""))
     elif kind == "advance":
         t.tracking.mark_progress(int(e.get("done") or 0))
+        t.info["done"] = t.tracking.finished     # readable by tools/status.py while the job runs
+        save_infos(t)
     elif kind == "measure":
         t.tracking.start_measure()
     elif kind == "call":

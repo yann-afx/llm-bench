@@ -140,6 +140,42 @@ class Extensions(unittest.TestCase):
 
 
 
+class ProgressPersisted(unittest.TestCase):
+    """An advance event must reach infos.json while the job runs: tools/status.py reads it there."""
+
+    def job(self, folder: str) -> jobs.Job:
+        return jobs.Job(id="x", command="./tool.py", gpu=False, log=Path(folder) / "x.log")
+
+    def infos(self, folder: str) -> dict:
+        return json.loads((Path(folder) / "x.infos.json").read_text())
+
+    def test_advance_persists_done(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = self.job(d)
+            jobs.apply(t, {"t": "start", "total": 10, "unit": "couples", "model": "m"})
+            self.assertEqual(self.infos(d)["done"], 0)
+            jobs.apply(t, {"t": "advance", "done": 3})
+            info = self.infos(d)
+            self.assertEqual((info["done"], info["total"], info["unit"], info["model"]),
+                             (3, 10, "couples", "m"))
+            jobs.apply(t, {"t": "advance", "done": 7})
+            self.assertEqual(self.infos(d)["done"], 7)
+
+    def test_advance_without_start_is_ignored(self):
+        with tempfile.TemporaryDirectory() as d:
+            jobs.apply(self.job(d), {"t": "advance", "done": 3})
+            self.assertFalse((Path(d) / "x.infos.json").exists())
+
+    def test_a_new_start_resets_done(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = self.job(d)
+            jobs.apply(t, {"t": "start", "total": 10, "unit": "couples"})
+            jobs.apply(t, {"t": "advance", "done": 10})
+            jobs.apply(t, {"t": "start", "total": 9, "unit": "emails"})
+            info = self.infos(d)
+            self.assertEqual((info["done"], info["total"], info["unit"]), (0, 9, "emails"))
+
+
 class OutputSentWhole(unittest.TestCase):
     """A tool that sends a text after the call: the dashboard must not invent a speed."""
 
