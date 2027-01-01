@@ -29,7 +29,8 @@ Safety:
 - --dry-run prints the change and writes nothing;
 - after writing, waits until llama-swap lists the entry (or no longer does), if it runs.
 
-Exit code: 0 done (or nothing to do), 1 refused or failed, nothing written.
+Exit code: 0 done (or nothing to do), 1 refused, or failed after the write (the file is
+then written: only the server confirmation failed).
 """
 from __future__ import annotations
 
@@ -301,11 +302,18 @@ def main() -> int:
     backup = archives / f"llama-swap-{time.strftime('%Y%m%d-%H%M%S')}-before-{a.action}-" \
                             f"{re.sub(r'[^A-Za-z0-9._-]', '_', a.name)}.yaml"
     backup.write_text(text)
-    a.config.write_text(new)   # in place: llama-swap watches this file
+    # Atomic write: llama-swap watches this file and must never read a half-written one.
+    tmp = a.config.with_name(a.config.name + ".tmp")
+    tmp.write_text(new)
+    os.replace(tmp, a.config)
     print(_("written; previous version: {path}").format(path=backup.relative_to(ROOT_DIR)))
     if a.wait <= 0:
         return 0
-    return wait(a.url, a.name, a.action != "remove", a.wait)
+    code = wait(a.url, a.name, a.action != "remove", a.wait)
+    if code:
+        print(_("note: the file was written; only the server confirmation failed"),
+              file=sys.stderr)
+    return code
 
 
 if __name__ == "__main__":

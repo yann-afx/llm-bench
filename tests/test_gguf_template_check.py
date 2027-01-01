@@ -4,6 +4,7 @@ import json
 import struct
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -125,6 +126,50 @@ class Check(unittest.TestCase):
         for name in ("a.gguf", "b-00001-of-00003.gguf", "b-00002-of-00003.gguf", "b-00010-of-00012.gguf"):
             (self.tmp / name).write_bytes(b"GGUF" + b"\0" * (2 << 20))
         self.assertEqual([p.name for p in gtc.gguf_files(self.dir.name)], ["a.gguf", "b-00001-of-00003.gguf"])
+
+
+class FailClosed(unittest.TestCase):
+    """A truncated file or an unreachable upstream must never pass as a clean check."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.tmp = Path(self.dir.name)
+
+    def test_truncated_inside_a_string_is_unreadable(self):
+        f = write_gguf(self.tmp / "m.gguf", {"tokenizer.chat_template": CLEAN})
+        f.write_bytes(f.read_bytes()[:-10])       # coupe dans la dernière chaîne
+        with self.assertRaises(gtc.GGUFError):
+            gtc.metadata(f)
+
+    def test_truncated_inside_the_skipped_token_list_is_unreadable(self):
+        f = write_gguf(self.tmp / "m.gguf", {
+            "tokenizer.ggml.tokens": ["aaa", "bbb", "ccc"],
+            "tokenizer.chat_template": CLEAN})
+        data = f.read_bytes()
+        f.write_bytes(data[:data.index(b"bbb") + 1])   # coupe dans la liste sautée
+        with self.assertRaises(gtc.GGUFError):
+            gtc.metadata(f)
+
+    def test_upstream_unreachable_is_not_a_pass(self):
+        f = write_gguf(self.tmp / "m.gguf", {"tokenizer.chat_template": CLEAN})
+        lines = []
+
+        def fetch(url):
+            raise urllib.error.URLError("no network")
+
+        code = gtc.check(f, "Org/Model", False, fetch=fetch, out=lines.append)
+        self.assertEqual(code, 4)
+        self.assertTrue(any("comparison was not done" in l for l in lines))
+
+    def test_same_keeps_inner_spacing_significant(self):
+        self.assertTrue(gtc.same("a b\n", "a b"))
+        self.assertFalse(gtc.same("a b", "ab"))
+        self.assertFalse(gtc.same("a  b", "a b"))
+
+    def test_small_files_are_kept_by_dir(self):
+        (self.tmp / "petit.gguf").write_bytes(b"GGUF" + b"\0" * 100)
+        self.assertEqual([p.name for p in gtc.gguf_files(self.dir.name)], ["petit.gguf"])
 
 
 if __name__ == "__main__":

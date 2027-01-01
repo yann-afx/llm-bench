@@ -111,6 +111,7 @@ class Line(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("checkEndpoint: /health", self.config.read_text())
         self.assertEqual(len(list((self.tmp / "archives").glob("*.yaml"))), 1)
+        self.assertEqual(list(self.tmp.glob("*.tmp")), [])   # atomic write: no temp file left
 
     def test_dry_run_writes_nothing(self):
         code, output = self.launch("remove", "b", "--dry-run")

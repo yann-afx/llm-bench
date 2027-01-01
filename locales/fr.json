@@ -508,5 +508,7 @@
  "{name}: the change is too big ({size} characters); run build topics": "{name} : le changement est trop gros ({size} caractères) ; lancer build topics",
  "{name}: {count} updates since it was written; build topics would start afresh": "{name} : {count} mises à jour depuis son écriture ; build topics repartirait de zéro",
  "no update to undo": "aucune mise à jour à annuler",
- "put back: {names}": "remises en place : {names}"
+ "put back: {names}": "remises en place : {names}",
+ "Warning: {n} configuration/task/run/seed key(s) recorded in two files of the same day are counted twice: {keys}": "Attention : {n} clé(s) configuration/tâche/run/graine enregistrées dans deux fichiers du même jour sont comptées deux fois : {keys}",
+ "note: the file was written; only the server confirmation failed": "note : le fichier a été écrit ; seule la confirmation du serveur a échoué"
 }

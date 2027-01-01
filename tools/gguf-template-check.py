@@ -19,7 +19,8 @@ a 20 GB model) and:
     tools/gguf-template-check.py --dir ~/models            # every GGUF below (first shards)
 
 Exit code: 0 nothing found, 1 suspicious text in a template, 2 a template differs from its
-upstream (with --strict only), 3 unreadable file. HF_TOKEN is sent when set.
+upstream (with --strict only), 3 unreadable or truncated file, 4 the upstream could not be
+reached (the comparison was not done). HF_TOKEN is sent when set.
 """
 from __future__ import annotations
 
@@ -58,27 +59,53 @@ def _string(f) -> str:
     n = _read(f, "<Q")
     if n > 1 << 26:
         raise GGUFError(f"string of {n} bytes: not a GGUF this tool understands")
-    return f.read(n).decode("utf-8", "replace")
+    data = f.read(n)
+    if len(data) != n:
+        raise GGUFError("file ends inside a string")
+    return data.decode("utf-8", "replace")
 
 
-def _value(f, kind: int, keep: bool):
+def _skip(f, kind: int, end: int) -> None:
+    """Advance past one value of the given kind without reading its content, and refuse
+    a file that ends inside it (a truncated GGUF must not pass as readable)."""
+    if kind in SCALARS:
+        target = f.tell() + struct.calcsize(SCALARS[kind])
+    elif kind == STRING:
+        n = _read(f, "<Q")
+        if n > 1 << 26:
+            raise GGUFError(f"string of {n} bytes: not a GGUF this tool understands")
+        target = f.tell() + n
+    elif kind == ARRAY:
+        sub, n = _read(f, "<I"), _read(f, "<Q")
+        for _ in range(n):
+            _skip(f, sub, end)
+        return
+    else:
+        raise GGUFError(f"unknown value type {kind}")
+    if target > end:
+        raise GGUFError("file ends inside the metadata")
+    f.seek(target)
+
+
+def _value(f, kind: int, keep: bool, end: int):
     if kind in SCALARS:
         return _read(f, SCALARS[kind])
     if kind == STRING:
         return _string(f)
     if kind == ARRAY:
         sub, n = _read(f, "<I"), _read(f, "<Q")
-        if sub in SCALARS and not keep:             # skip big arrays (token lists) quickly
-            f.seek(n * struct.calcsize(SCALARS[sub]), 1)
+        if not keep:                     # skip big arrays (token lists) without reading them
+            for _ in range(n):
+                _skip(f, sub, end)
             return None
-        items = [_value(f, sub, keep) for _ in range(n)]
-        return items if keep else None
+        return [_value(f, sub, keep, end) for _ in range(n)]
     raise GGUFError(f"unknown value type {kind}")
 
 
 def metadata(path: str | Path) -> dict:
-    """The metadata of a GGUF file, without the token lists (read as None)."""
+    """The metadata of a GGUF file, without the token lists (skipped, not read)."""
     with open(path, "rb") as f:
+        end = os.fstat(f.fileno()).st_size
         if f.read(4) != b"GGUF":
             raise GGUFError("not a GGUF file")
         version = _read(f, "<I")
@@ -89,7 +116,7 @@ def metadata(path: str | Path) -> dict:
         for _ in range(_read(f, "<Q")):
             key = _string(f)
             kind = _read(f, "<I")
-            out[key] = _value(f, kind, keep=not key.startswith("tokenizer.ggml."))
+            out[key] = _value(f, kind, keep=not key.startswith("tokenizer.ggml."), end=end)
         return out
 
 
@@ -141,6 +168,8 @@ def upstream_repo(meta: dict) -> str | None:
 
 
 def _fetch(url: str) -> bytes | None:
+    """Content of an URL, None when the file does not exist (404). Network errors and
+    other HTTP errors are raised: the caller must not mistake them for 'no template'."""
     request = urllib.request.Request(url, headers={"User-Agent": "llm-bench"})
     token = os.environ.get("HF_TOKEN")
     if token:
@@ -148,8 +177,10 @@ def _fetch(url: str) -> bytes | None:
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
             return response.read()
-    except (urllib.error.URLError, TimeoutError, OSError):
-        return None
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise
 
 
 def upstream_template(repo: str, fetch=_fetch) -> str | None:
@@ -171,8 +202,10 @@ def upstream_template(repo: str, fetch=_fetch) -> str | None:
 
 
 def same(a: str, b: str) -> bool:
-    squash = lambda s: re.sub(r"\s+", "", s)
-    return squash(a) == squash(b)
+    """Identical templates, ignoring only trailing spaces and the blank lines at the ends.
+    Inner spacing stays significant: 'a b' and 'ab' are different templates."""
+    norm = lambda s: "\n".join(line.rstrip() for line in s.strip().splitlines())
+    return norm(a) == norm(b)
 
 
 def difference(local: str, upstream: str, limit: int = 40) -> list[str]:
@@ -183,12 +216,14 @@ def difference(local: str, upstream: str, limit: int = 40) -> list[str]:
 
 # --- command line ------------------------------------------------------------------------------
 def gguf_files(directory: str) -> list[Path]:
-    """GGUF files below a directory, one per model (the first shard of split files)."""
+    """GGUF files below a directory, one per model (the first shard of split files).
+    Small files are kept: a file that is not a real GGUF (an LFS pointer, a truncated
+    download) must be reported, not silently skipped."""
     def first_shard(p: Path) -> bool:
         m = re.search(r"-(\d+)-of-\d+\.gguf$", p.name)
         return m is None or int(m.group(1)) == 1
     files = sorted(Path(directory).expanduser().rglob("*.gguf"))
-    return [p for p in files if first_shard(p) and p.stat().st_size > 1 << 20]
+    return [p for p in files if first_shard(p)]
 
 
 def check(path: Path, upstream: str | None, strict: bool, fetch=_fetch, out=print) -> int:
@@ -212,7 +247,11 @@ def check(path: Path, upstream: str | None, strict: bool, fetch=_fetch, out=prin
     repo = upstream or upstream_repo(meta)
     default = tpls.get("tokenizer.chat_template")
     if repo and default is not None:
-        original = upstream_template(repo, fetch)
+        try:
+            original = upstream_template(repo, fetch)
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            out(f"  {path}: cannot reach {repo} ({e}); the comparison was not done")
+            return max(code, 4)
         if original is None:
             out(f"  {path}: no template found on {repo} to compare with")
         elif same(default, original):
@@ -238,7 +277,8 @@ def main(argv: list[str] | None = None) -> int:
     files = [Path(f) for f in a.files] + (gguf_files(a.dir) if a.dir else [])
     if not files:
         p.error("give GGUF files or --dir")
-    rank = {0: 0, 2: 1, 3: 2, 1: 3}          # suspicious text first, then unreadable, then differs
+    rank = {0: 0, 2: 1, 4: 2, 3: 3, 1: 4}   # suspicious text worst, then unreadable,
+                                            # then unreachable upstream, then differs
     worst = max((check(f, a.upstream, a.strict) for f in files), key=rank.get)
     print(f"{len(files)} file(s) checked")
     return worst

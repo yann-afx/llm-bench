@@ -9,7 +9,7 @@ from pathlib import Path
 
 from benchlib.display import duration, count, pct, table, caption
 from benchlib.i18n import _
-from benchlib.runner import pattern, variant
+from benchlib.runner import bases, pattern, variant
 
 
 def headers() -> list[str]:
@@ -18,14 +18,17 @@ def headers() -> list[str]:
             _("Max VRAM (GB)"), _("Max RAM (GB)"), _("Mean time")]
 
 
-def traps(tasks_dir: Path = Path(__file__).resolve().parent.parent / "tasks") -> dict[str, str]:
-    """Trap tasks (key `trap` of their .toml): no model passes them alone; the report takes
-    them out of the main score and counts them apart. {id: reason}."""
+def traps(task_bases: list[Path] | None = None) -> dict[str, str]:
+    """Trap tasks (key `trap` of their .toml), in the bench and in each private terrain:
+    no model passes them alone; the report takes them out of the main score and counts
+    them apart. {id: reason}. Same search as the runner's load_tasks, otherwise traps
+    declared in a terrain would never be seen."""
     out = {}
-    for path in sorted(tasks_dir.glob("*/*.toml")):
-        cfg = tomllib.loads(path.read_text())
-        if cfg.get("trap"):
-            out[cfg["id"]] = cfg["trap"]
+    for base in (task_bases if task_bases is not None else bases()):
+        for path in sorted((base / "tasks").glob("*/*.toml")):
+            cfg = tomllib.loads(path.read_text())
+            if cfg.get("trap"):
+                out[cfg["id"]] = cfg["trap"]
     return out
 
 
@@ -46,14 +49,38 @@ def traps_table(records: list[dict], ids: dict[str, str]) -> list[list]:
 def load_records(results_dir: Path) -> list[dict]:
     records = []
     for path in sorted(results_dir.glob("*/*.jsonl")):
+        # A folder whose name starts with "_" (like _ecartes/) holds results set aside
+        # on purpose: they never take part in the report.
+        if path.parent.name.startswith("_"):
+            continue
         for line in path.read_text().splitlines():
             if line.strip():
                 r = json.loads(line)
                 # results/ may contain the summaries of other tools (another format, without
                 # family or task): the bench's report ignores them.
                 if "family" in r and "task" in r:
+                    r["_file"] = str(path.relative_to(results_dir))
                     records.append(r)
     return records
+
+
+def duplicates(records: list[dict]) -> list[str]:
+    """Configuration/task/run/seed keys recorded in two different files of the SAME
+    day: the same measurement counted twice (a re-run without --resume, or a run that
+    should have been set aside in a "_" folder). Repeated campaigns on different days
+    are normal and are not reported here."""
+    by_day: dict[tuple, dict[str, set[str]]] = {}
+    for r in records:
+        key = (variant(r), r["task"], r.get("run"), r.get("seed"))
+        file = r.get("_file", "?")
+        day = file.rsplit("/", 1)[-1][:8]
+        by_day.setdefault(key, {}).setdefault(day, set()).add(file)
+    out = []
+    for (v, t, run, seed), days in by_day.items():
+        for day, files in days.items():
+            if len(files) > 1:
+                out.append(f"{v} / {t} (run {run}, seed {seed}, {day})")
+    return sorted(out)
 
 
 def _median(values: list[float]) -> str:
@@ -170,6 +197,12 @@ def build(records: list[dict], *, markdown: bool = True, with_traps: bool = Fals
         records = [r for r in records if r.get("task") not in ids]
         parts.append(_("Excluding trap tasks ({ids}): counted apart at the end of the "
                        "report; --with-traps to include them.").format(ids=", ".join(ids)))
+    dup = duplicates(records)
+    if dup:
+        parts.append(_("Warning: {n} configuration/task/run/seed key(s) recorded in two "
+                       "files of the same day are counted twice: {keys}").format(
+                           n=len(dup),
+                           keys="; ".join(dup[:10]) + (" …" if len(dup) > 10 else "")))
     for family, headers, lines in tables(records):
         parts += [caption(_("Family: {family}").format(family=family), 2, markdown=markdown),
                   table(headers, lines, markdown=markdown)]
